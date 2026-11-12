@@ -2,6 +2,7 @@ package exec_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 
@@ -24,6 +25,12 @@ import (
 	"github.com/concourse/concourse/v8/vars"
 	"github.com/onsi/gomega/gbytes"
 )
+
+type interpolatedCreds map[string][]string
+
+func (c interpolatedCreds) YieldCred(key, value string) {
+	c[key] = append(c[key], value)
+}
 
 var _ = Describe("SetPipelineStep", func() {
 
@@ -264,6 +271,28 @@ jobs:
 		)
 
 		stepOk, stepErr = spStep.Run(ctx, state)
+	})
+
+	Context("when an instance var key is a numeric credential", func() {
+		var realState exec.RunState
+
+		BeforeEach(func() {
+			realState = exec.NewRunState(noopStepper, vars.StaticVariables{"cred": json.Number("1.23456789")})
+			state.GetStub = realState.Get
+			spPlan.InstanceVars = atc.InstanceVars{"((cred))": "value"}
+			fakeStreamer.StreamFileReturns(gbytes.BufferWithBytes([]byte(pipelineContent)), nil)
+		})
+
+		It("prints the emitted 32-bit key form", func() {
+			Expect(stepErr).NotTo(HaveOccurred())
+			Expect(stdout).To(gbytes.Say(`setting pipeline:.*1\.2345679`))
+		})
+
+		It("tracks the emitted 32-bit form for redaction", func() {
+			got := interpolatedCreds{}
+			realState.IterateInterpolatedCreds(got)
+			Expect(got["cred"]).To(ContainElement("1.2345679"))
+		})
 	})
 
 	Context("when file is not configured", func() {

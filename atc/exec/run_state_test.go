@@ -2,6 +2,7 @@ package exec_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/concourse/concourse/v8/atc"
@@ -11,6 +12,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type yieldedCreds map[string][]string
+
+func (c yieldedCreds) YieldCred(key, value string) {
+	c[key] = append(c[key], value)
+}
 
 var _ = Describe("RunState", func() {
 	var (
@@ -333,6 +340,19 @@ var _ = Describe("RunState", func() {
 				scope.IterateInterpolatedCreds(mapit)
 
 				Expect(mapit["a"]).To(Equal("from child"))
+			})
+
+			It("prefers all child scalar forms over the parent value", func() {
+				state.AddLocalVar("a", "from parent", true)
+				scope := state.NewLocalScope()
+				scope.AddLocalVar("a", json.Number("13.3750"), true)
+
+				got := yieldedCreds{}
+				scope.IterateInterpolatedCreds(got)
+
+				Expect(len(got["a"])).To(BeNumerically(">=", 2))
+				Expect(got["a"][:2]).To(Equal([]string{"13.3750", "13.375"}))
+				Expect(got["a"][0]).To(Equal("13.3750"))
 			})
 		})
 	})
