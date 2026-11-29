@@ -66,6 +66,7 @@ var _ = Describe("CheckStep", func() {
 
 	BeforeEach(func() {
 		ctx, cancel = context.WithCancel(context.Background())
+		defaultTimeout = 0
 
 		planID = "some-plan-id"
 
@@ -379,6 +380,59 @@ var _ = Describe("CheckStep", func() {
 						Expect(actualGetImagePlan).To(Equal(*checkPlan.TypeImage.GetPlan))
 						Expect(actualCheckImagePlan).To(Equal(checkPlan.TypeImage.CheckPlan))
 						Expect(privileged).To(BeFalse())
+					})
+
+					Context("when there is no default check timeout", func() {
+						It("does not set a deadline on the image fetch", func() {
+							fetchCtx, _, _, _ := fakeDelegate.FetchImageArgsForCall(0)
+							_, ok := fetchCtx.Deadline()
+							Expect(ok).To(BeFalse())
+						})
+					})
+
+					Context("when there is a default check timeout", func() {
+						BeforeEach(func() {
+							defaultTimeout = time.Minute * 30
+						})
+
+						It("enforces it on the image fetch", func() {
+							fetchCtx, _, _, _ := fakeDelegate.FetchImageArgsForCall(0)
+							t, ok := fetchCtx.Deadline()
+							Expect(ok).To(BeTrue())
+							Expect(t).To(BeTemporally("~", time.Now().Add(time.Minute*30), time.Minute))
+						})
+
+						Context("and the plan specifies a longer timeout", func() {
+							BeforeEach(func() {
+								checkPlan.Timeout = "1h"
+							})
+
+							It("still bounds the image fetch by the default, not the plan's timeout", func() {
+								fetchCtx, _, _, _ := fakeDelegate.FetchImageArgsForCall(0)
+								t, ok := fetchCtx.Deadline()
+								Expect(ok).To(BeTrue())
+								Expect(t).To(BeTemporally("~", time.Now().Add(time.Minute*30), time.Minute))
+							})
+						})
+					})
+
+					Context("when the image fetch stalls past the default check timeout", func() {
+						BeforeEach(func() {
+							defaultTimeout = time.Millisecond * 50
+							fakeDelegate.FetchImageStub = func(ctx context.Context, _ atc.Plan, _ *atc.Plan, _ bool) (runtime.ImageSpec, db.ResourceCache, error) {
+								select {
+								case <-ctx.Done():
+									return runtime.ImageSpec{}, nil, ctx.Err()
+								case <-time.After(time.Second * 5):
+									return runtime.ImageSpec{}, nil, errors.New("image fetch was never cancelled")
+								}
+							}
+						})
+
+						It("fails the check instead of waiting forever", func() {
+							Expect(stepOk).To(BeFalse())
+							Expect(errors.Is(stepErr, context.DeadlineExceeded)).To(BeTrue())
+						})
 					})
 
 					Context("when fetching the image fails", func() {
