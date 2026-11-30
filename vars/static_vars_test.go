@@ -124,6 +124,22 @@ var _ = Describe("StaticVariables", func() {
 					{Ref: Reference{Path: "foo", Fields: []string{"abc", "jkl"}}, Value: "mno"},
 				},
 			},
+			{
+				desc: "preserves distinct paths for deeply nested siblings",
+				expanded: StaticVariables{
+					"a": map[string]any{
+						"b": map[string]any{
+							"c": map[string]any{
+								"d": map[any]any{"e": "one", "f": "two"},
+							},
+						},
+					},
+				},
+				kvPairs: KVPairs{
+					{Ref: Reference{Path: "a", Fields: []string{"b", "c", "d", "e"}}, Value: "one"},
+					{Ref: Reference{Path: "a", Fields: []string{"b", "c", "d", "f"}}, Value: "two"},
+				},
+			},
 		} {
 			It(tt.desc, func() {
 				Expect(tt.expanded.Flatten()).To(ConsistOf(tt.kvPairs))
