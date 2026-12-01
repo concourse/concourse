@@ -1,5 +1,7 @@
 package vars
 
+import "slices"
+
 type StaticVariables map[string]any
 
 var _ Variables = StaticVariables{}
@@ -88,7 +90,8 @@ func flatten(path string, fields []string, value any) KVPairs {
 		flat = KVPairs{{
 			Ref: Reference{
 				Path:   path,
-				Fields: fields,
+				// Sibling paths can reuse the same backing array during traversal.
+				Fields: slices.Clone(fields),
 			},
 			Value: value,
 		}}
