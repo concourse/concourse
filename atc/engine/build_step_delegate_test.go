@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -101,6 +102,7 @@ var _ = Describe("BuildStepDelegate", func() {
 		var fakeResourceCache *dbfakes.FakeResourceCache
 
 		var privileged bool
+		var disableRedactSecrets bool
 
 		var imageSpec runtime.ImageSpec
 		var fetchErr error
@@ -165,11 +167,12 @@ var _ = Describe("BuildStepDelegate", func() {
 			parentRunState = exec.NewRunState(stepper, nil)
 
 			privileged = false
+			disableRedactSecrets = false
 
 		})
 
 		JustBeforeEach(func() {
-			delegate = engine.NewBuildStepDelegate(fakeBuild, planID, parentRunState, fakeClock, fakePolicyChecker, false)
+			delegate = engine.NewBuildStepDelegate(fakeBuild, planID, parentRunState, fakeClock, fakePolicyChecker, disableRedactSecrets)
 			imageSpec, resourceCache, fetchErr = delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
 		})
 
@@ -365,6 +368,144 @@ var _ = Describe("BuildStepDelegate", func() {
 								},
 							}))
 						})
+					})
+
+					It("redacts scalar and nested policy input", func() {
+						parentRunState.AddLocalVar("bool-secret", true, true)
+						parentRunState.AddLocalVar("number-secret", 42, true)
+						parentRunState.AddLocalVar("nested-secret", "nested-secret-value", true)
+						parentRunState.AddLocalVar("substring-secret", "substring-secret", true)
+						parentRunState.AddLocalVar("key-secret", "secret-key", true)
+						parentRunState.AddLocalVar("escaped-secret", `a\nb`, true)
+						expectedGetPlan.Get.Source = atc.Source{
+							"enabled": true,
+							"port":    42,
+							"long":    "prefix-substring-secret-suffix",
+							"nested": map[string]any{
+								"items": []any{map[string]any{"credential": "prefix-nested-secret-value-suffix"}},
+							},
+							"secret-key": "ordinary",
+							"escaped":    "a\nb",
+						}
+						_, _, fetchErr = delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
+						Expect(fetchErr).NotTo(HaveOccurred())
+
+						input := fakePolicyChecker.CheckArgsForCall(fakePolicyChecker.CheckCallCount() - 1)
+						redacted := input.Data.(map[string]any)["image_source"].(atc.Source)
+						marshaled, err := json.Marshal(input)
+						Expect(err).NotTo(HaveOccurred())
+						var roundTripped any
+						Expect(json.Unmarshal(marshaled, &roundTripped)).To(Succeed())
+						Expect(string(marshaled)).NotTo(ContainSubstring("true"))
+						Expect(string(marshaled)).NotTo(ContainSubstring("42"))
+						Expect(string(marshaled)).NotTo(ContainSubstring("nested-secret-value"))
+						Expect(string(marshaled)).NotTo(ContainSubstring("substring-secret"))
+						Expect(string(marshaled)).NotTo(ContainSubstring("secret-key"))
+						Expect(string(marshaled)).NotTo(ContainSubstring(`a\\nb`))
+						Expect(redacted).To(Equal(atc.Source{
+							"enabled": "((redacted))",
+							"port":    "((redacted))",
+							"long":    "prefix-((redacted))-suffix",
+							"nested": map[string]any{
+								"items": []any{map[string]any{"credential": "prefix-((redacted))-suffix"}},
+							},
+							"((redacted))": "ordinary",
+							"escaped":      "((redacted))",
+						}))
+					})
+
+					It("redacts rounded integer policy input", func() {
+						parentRunState.AddLocalVar("cred", json.Number("9007199254740993"), true)
+						taskConfig, err := atc.NewTaskConfig([]byte(`platform: linux
+image_resource:
+  type: registry-image
+  source:
+    port: 9007199254740993
+`))
+						Expect(err).NotTo(HaveOccurred())
+						expectedGetPlan.Get.Source = taskConfig.ImageResource.Source
+
+						_, _, fetchErr = delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
+						Expect(fetchErr).NotTo(HaveOccurred())
+
+						input := fakePolicyChecker.CheckArgsForCall(fakePolicyChecker.CheckCallCount() - 1)
+						marshaled, err := json.Marshal(input)
+						Expect(err).NotTo(HaveOccurred())
+						Expect(string(marshaled)).NotTo(ContainSubstring("9007199254740992"))
+						Expect(string(marshaled)).NotTo(ContainSubstring("9007199254740993"))
+						redacted := input.Data.(map[string]any)["image_source"].(atc.Source)
+						Expect(redacted["port"]).To(Equal("((redacted))"))
+					})
+
+					It("redacts mixed direct and escaped matches", func() {
+						parentRunState.AddLocalVar("substring-secret", "substring-secret", true)
+						parentRunState.AddLocalVar("escaped-secret", `a\nb`, true)
+						expectedGetPlan.Get.Source = atc.Source{"mixed": "substring-secret a\nb", "substring-secret a\nb": "ordinary"}
+						_, _, fetchErr = delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
+						Expect(fetchErr).NotTo(HaveOccurred())
+
+						input := fakePolicyChecker.CheckArgsForCall(fakePolicyChecker.CheckCallCount() - 1)
+						redacted := input.Data.(map[string]any)["image_source"].(atc.Source)
+						Expect(redacted).To(Equal(atc.Source{"mixed": "((redacted))", "((redacted))": "ordinary"}))
+						marshaled, err := json.Marshal(input)
+						Expect(err).NotTo(HaveOccurred())
+						Expect(string(marshaled)).NotTo(ContainSubstring(`a\\nb`))
+						Expect(string(marshaled)).NotTo(ContainSubstring("substring-secret"))
+					})
+
+					It("redacts colliding keys deterministically", func() {
+						parentRunState.AddLocalVar("first-key", "alpha-secret", true)
+						parentRunState.AddLocalVar("last-key", "zeta-secret", true)
+						expectedGetPlan.Get.Source = atc.Source{"alpha-secret": "first", "zeta-secret": "last"}
+						for i := 0; i < 20; i++ {
+							_, _, err := delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
+							Expect(err).NotTo(HaveOccurred())
+							input := fakePolicyChecker.CheckArgsForCall(fakePolicyChecker.CheckCallCount() - 1)
+							redacted := input.Data.(map[string]any)["image_source"].(atc.Source)
+							Expect(redacted).To(Equal(atc.Source{"((redacted))": "last"}))
+							Expect(redacted).NotTo(HaveKey("alpha-secret"))
+						}
+					})
+
+					It("preserves source for fetch", func() {
+						parentRunState.AddLocalVar("source-secret", "deep-secret", true)
+						source := atc.Source{"outer": map[string]any{"items": []any{map[string]any{"value": "deep-secret"}}}}
+						expectedGetPlan.Get.Source = source
+						beforeBytes, err := json.Marshal(source)
+						Expect(err).NotTo(HaveOccurred())
+						var before atc.Source
+						Expect(json.Unmarshal(beforeBytes, &before)).To(Succeed())
+						_, _, fetchErr = delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
+						Expect(fetchErr).NotTo(HaveOccurred())
+						Expect(source).To(Equal(before))
+						sourceBytes, err := json.Marshal(source)
+						Expect(err).NotTo(HaveOccurred())
+						Expect(string(sourceBytes)).NotTo(ContainSubstring("((redacted))"))
+						redacted := fakePolicyChecker.CheckArgsForCall(fakePolicyChecker.CheckCallCount() - 1).Data.(map[string]any)["image_source"].(atc.Source)
+						redacted["outer"].(map[string]any)["items"].([]any)[0].(map[string]any)["value"] = "changed"
+						Expect(source).To(Equal(before))
+					})
+
+					It("redacts policy input when log redaction disabled", func() {
+						disableRedactSecrets = true
+						parentRunState.AddLocalVar("source-secret", "secret-value", true)
+						expectedGetPlan.Get.Source = atc.Source{"value": "secret-value"}
+						delegate = engine.NewBuildStepDelegate(fakeBuild, planID, parentRunState, fakeClock, fakePolicyChecker, disableRedactSecrets)
+						_, _, fetchErr = delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
+						Expect(fetchErr).NotTo(HaveOccurred())
+						Expect(fakePolicyChecker.CheckArgsForCall(fakePolicyChecker.CheckCallCount() - 1).Data.(map[string]any)["image_source"]).To(Equal(atc.Source{"value": "((redacted))"}))
+					})
+
+					It("propagates source serialization failures", func() {
+						expectedGetPlan.Get.Source = atc.Source{"invalid": math.Inf(1)}
+						fakePolicyChecker = new(policyfakes.FakeChecker)
+						fakePolicyChecker.ShouldCheckActionReturns(true)
+						delegate = engine.NewBuildStepDelegate(fakeBuild, planID, parentRunState, fakeClock, fakePolicyChecker, false)
+						runPlans = nil
+						_, _, err := delegate.FetchImage(context.TODO(), *expectedGetPlan, expectedCheckPlan, privileged)
+						Expect(err).To(HaveOccurred())
+						Expect(fakePolicyChecker.CheckCallCount()).To(Equal(0))
+						Expect(runPlans).To(BeEmpty())
 					})
 
 					Context("when privileged", func() {
@@ -624,6 +765,34 @@ var _ = Describe("BuildStepDelegate", func() {
 
 		BeforeEach(func() {
 			writer = delegate.Stdout()
+		})
+
+		It("masks common tokens", func() {
+			runState := exec.NewRunState(noopStepper, vars.StaticVariables{})
+			runState.AddLocalVar("port-secret", int64(42), true)
+			delegate = engine.NewBuildStepDelegate(fakeBuild, planID, runState, fakeClock, fakePolicyChecker, false)
+			writer = delegate.Stdout()
+
+			_, err := writer.Write([]byte("port=1042\n"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(writer.(io.Closer).Close()).To(Succeed())
+
+			Expect(fakeBuild.SaveEventCallCount()).To(Equal(1))
+			Expect(fakeBuild.SaveEventArgsForCall(0).(event.Log).Payload).To(Equal("port=10((redacted))\n"))
+		})
+
+		It("masks common tokens while preserving single-character values", func() {
+			runState := exec.NewRunState(noopStepper, vars.StaticVariables{})
+			runState.AddLocalVar("replica-secret", int64(7), true)
+			delegate = engine.NewBuildStepDelegate(fakeBuild, planID, runState, fakeClock, fakePolicyChecker, false)
+			writer = delegate.Stdout()
+
+			_, err := writer.Write([]byte("replicas=7\n"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(writer.(io.Closer).Close()).To(Succeed())
+
+			Expect(fakeBuild.SaveEventCallCount()).To(Equal(1))
+			Expect(fakeBuild.SaveEventArgsForCall(0).(event.Log).Payload).To(Equal("replicas=7\n"))
 		})
 
 		Describe("writing to the writer", func() {
@@ -1133,6 +1302,56 @@ var _ = Describe("BuildStepDelegate", func() {
 
 			planId := fakeBuild.ContainerOwnerArgsForCall(0)
 			Expect(planId).To(Equal(atc.PlanID("some-plan")))
+		})
+	})
+
+	Describe("non-string credential redaction pipeline", func() {
+		It("redacts scalar, array, and nested credential values from stdout and stderr logs", func() {
+			decoder := json.NewDecoder(strings.NewReader(`{"api_key":"s3cr3t-string-value","pin":998877665544,"enabled":true,"ratio":13.375,"tokens":["tok-AAAA1111","tok-BBBB2222"],"nested":{"inner_key":"s3cr3t-nested-value"}}`))
+			decoder.UseNumber()
+			var credentials any
+			Expect(decoder.Decode(&credentials)).To(Succeed())
+
+			runState := exec.NewRunState(noopStepper, vars.StaticVariables{"cred": credentials})
+			_, found, err := runState.Get(vars.Reference{Path: "cred"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeTrue())
+			resolved, err := vars.NewTemplateResolver([]byte(`params: {API_KEY: ((cred.api_key)), PIN: ((cred.pin)), ENABLED: ((cred.enabled)), RATIO: ((cred.ratio)), TOKENS: ((cred.tokens)), NESTED: ((cred.nested.inner_key))}`), []vars.Variables{runState}).Resolve(false)
+			Expect(err).ToNot(HaveOccurred())
+
+			delegate = engine.NewBuildStepDelegate(fakeBuild, "some-plan-id", runState, fakeClock, fakePolicyChecker, false)
+			stdout := delegate.Stdout()
+			_, err = stdout.Write(append(append([]byte(nil), resolved...), []byte("\nSENTINEL-STDOUT")...))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stdout.(io.Closer).Close()).To(Succeed())
+			stderr := delegate.Stderr()
+			_, err = stderr.Write(append(append([]byte(nil), resolved...), []byte("\nSENTINEL-STDERR")...))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stderr.(io.Closer).Close()).To(Succeed())
+
+			var payloads strings.Builder
+			var stdoutFound, stderrFound bool
+			for i := 0; i < fakeBuild.SaveEventCallCount(); i++ {
+				saved := fakeBuild.SaveEventArgsForCall(i).(event.Log)
+				payloads.WriteString(saved.Payload)
+				switch saved.Origin.Source {
+				case event.OriginSourceStdout:
+					stdoutFound = true
+				case event.OriginSourceStderr:
+					stderrFound = true
+				}
+			}
+			Expect(stdoutFound).To(BeTrue())
+			Expect(stderrFound).To(BeTrue())
+			Expect(payloads.String()).To(ContainSubstring("SENTINEL-STDOUT"))
+			Expect(payloads.String()).To(ContainSubstring("SENTINEL-STDERR"))
+			Expect(payloads.String()).To(ContainSubstring("((redacted))"))
+			for _, secret := range []string{
+				"998877665544", "13.375", "tok-AAAA1111", "tok-BBBB2222",
+				"s3cr3t-string-value", "s3cr3t-nested-value", "ENABLED: true",
+			} {
+				Expect(payloads.String()).ToNot(ContainSubstring(secret))
+			}
 		})
 	})
 
