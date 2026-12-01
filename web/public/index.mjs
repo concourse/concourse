@@ -732,7 +732,7 @@ export function addIcon(iconName, nodeId) {
   } else {
     mdIconsModulePromise.then((icons) => {
       if (document.getElementById(id) === null) {
-        addGenericIcon(icons.svg(iconName, id));
+        addGenericIcon(icons.svg(iconName), id);
       }
     });
   }
