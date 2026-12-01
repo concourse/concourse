@@ -114,8 +114,15 @@ func (step *CheckStep) run(ctx context.Context, state RunState, delegate CheckDe
 	var imageSpec runtime.ImageSpec
 	var imageResourceCache db.ResourceCache
 	if step.plan.TypeImage.GetPlan != nil {
-		var err error
-		imageSpec, imageResourceCache, err = delegate.FetchImage(ctx, *step.plan.TypeImage.GetPlan, step.plan.TypeImage.CheckPlan, step.plan.TypeImage.Privileged)
+		// Bound the type image fetch by the default check timeout only, so a
+		// stalled fetch can't outlive it and hold the shared image lock.
+		fetchCtx, cancelFetch, err := MaybeTimeout(ctx, "", step.defaultCheckTimeout)
+		if err != nil {
+			return false, err
+		}
+
+		imageSpec, imageResourceCache, err = delegate.FetchImage(fetchCtx, *step.plan.TypeImage.GetPlan, step.plan.TypeImage.CheckPlan, step.plan.TypeImage.Privileged)
+		cancelFetch()
 		if err != nil {
 			return false, fmt.Errorf("failed to fetch image. Check the logs for more details (gear icon) or the resource_type config for this resource: %w", err)
 		}
