@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"time"
 
 	"github.com/concourse/concourse/v8/atc"
@@ -54,6 +55,17 @@ func StoreAccessToken(
 		logger := logger.Session("token-request")
 		logger.Debug("start")
 		defer logger.Debug("end")
+
+		if r.Method == http.MethodPost {
+			if err := r.ParseForm(); err != nil {
+				writeTokenRequestError(w, "invalid_request")
+				return
+			}
+			if tokenClientID(r) == "fly" && r.PostFormValue("grant_type") != "password" {
+				writeTokenRequestError(w, "unauthorized_client")
+				return
+			}
+		}
 
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, r)
@@ -126,6 +138,24 @@ func StoreAccessToken(
 		}
 		body = bytes.NewReader(newResp)
 	})
+}
+
+func tokenClientID(r *http.Request) string {
+	// Match Dex's precedence and decoding for client authentication.
+	if username, _, ok := r.BasicAuth(); ok {
+		clientID, err := url.QueryUnescape(username)
+		if err != nil {
+			return ""
+		}
+		return clientID
+	}
+	return r.PostFormValue("client_id")
+}
+
+func writeTokenRequestError(w http.ResponseWriter, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	json.NewEncoder(w).Encode(map[string]string{"error": code})
 }
 
 func copyResponseHeaders(w http.ResponseWriter, res *http.Response) {
