@@ -439,13 +439,7 @@ func DefaultTLSConfig() *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 
-		// https://wiki.mozilla.org/Security/Server_Side_TLS#Modern_compatibility
-		CurvePreferences: []tls.CurveID{
-			tls.X25519,
-			tls.CurveP256,
-			tls.CurveP384,
-			tls.CurveP521,
-		},
+		CurvePreferences: nil, // use the defaults preferred by go, which include post-quantum key exchange
 
 		// Security team recommends a very restricted set of cipher suites
 		CipherSuites: []uint16{
