@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/concourse/concourse/v8/go-archive/tarfs"
 	"github.com/klauspost/compress/zstd"
@@ -137,7 +138,7 @@ var _ = Describe("Volume Server", func() {
 		It("continues the trace from the request headers", func() {
 			body := &bytes.Buffer{}
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -168,7 +169,7 @@ var _ = Describe("Volume Server", func() {
 			body := &bytes.Buffer{}
 
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -184,7 +185,7 @@ var _ = Describe("Volume Server", func() {
 
 			body.Reset()
 			err = json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "another-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -223,8 +224,9 @@ var _ = Describe("Volume Server", func() {
 	Describe("creating a volume with uid and gid", func() {
 		It("accepts uid and gid in the request body", func() {
 			body := &bytes.Buffer{}
+			handle := uuid.NewV4().String()
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: handle,
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -241,7 +243,7 @@ var _ = Describe("Volume Server", func() {
 
 			var created volume.Volume
 			Expect(json.NewDecoder(recorder.Body).Decode(&created)).To(Succeed())
-			Expect(created.Handle).To(Equal("some-handle"))
+			Expect(created.Handle).To(Equal(handle))
 			Expect(*created.Uid).To(Equal(1234))
 			Expect(*created.Gid).To(Equal(5678))
 		})
@@ -258,7 +260,7 @@ var _ = Describe("Volume Server", func() {
 			body := &bytes.Buffer{}
 
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -467,7 +469,7 @@ var _ = Describe("Volume Server", func() {
 
 		It("returns 404 when volume is not found", func() {
 			tgzBuffer = new(bytes.Buffer)
-			request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-in", "invalid-handle"), tgzBuffer)
+			request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-in", uuid.NewV4().String()), tgzBuffer)
 			Expect(err).NotTo(HaveOccurred())
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
@@ -490,7 +492,7 @@ var _ = Describe("Volume Server", func() {
 			body := &bytes.Buffer{}
 
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -777,7 +779,7 @@ var _ = Describe("Volume Server", func() {
 		})
 
 		It("returns 404 when volume is not found", func() {
-			request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-out", "invalid-handle"), nil)
+			request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-out", uuid.NewV4().String()), nil)
 			Expect(err).NotTo(HaveOccurred())
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
@@ -790,7 +792,7 @@ var _ = Describe("Volume Server", func() {
 			body := &bytes.Buffer{}
 
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -848,7 +850,7 @@ var _ = Describe("Volume Server", func() {
 			body := &bytes.Buffer{}
 
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -887,10 +889,16 @@ var _ = Describe("Volume Server", func() {
 
 	Describe("destroying volumes", func() {
 		It("can be destroyed", func() {
-			for i := 1; i < 3; i++ {
+			handles := []string{
+				uuid.NewV4().String(),
+				uuid.NewV4().String(),
+				uuid.NewV4().String(),
+			}
+
+			for _, handle := range handles {
 				body := &bytes.Buffer{}
 				err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-					Handle: fmt.Sprintf("some-handle-%d", i),
+					Handle: handle,
 					Strategy: encStrategy(map[string]string{
 						"type": "empty",
 					}),
@@ -913,10 +921,10 @@ var _ = Describe("Volume Server", func() {
 			var volumes volume.Volumes
 			err = json.NewDecoder(recorder.Body).Decode(&volumes)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(volumes).To(HaveLen(2))
+			Expect(volumes).To(HaveLen(3))
 
 			body := &bytes.Buffer{}
-			err = json.NewEncoder(body).Encode([]string{"some-handle-1", "some-handle-2", "some-handle-3"})
+			err = json.NewEncoder(body).Encode(handles)
 			Expect(err).NotTo(HaveOccurred())
 
 			recorder = httptest.NewRecorder()
@@ -963,7 +971,7 @@ var _ = Describe("Volume Server", func() {
 
 					body = &bytes.Buffer{}
 					_ = json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-						Handle: "some-handle",
+						Handle: uuid.NewV4().String(),
 						Strategy: encStrategy(map[string]string{
 							"type": "empty",
 						}),
@@ -996,10 +1004,13 @@ var _ = Describe("Volume Server", func() {
 		})
 
 		Context("when there are no properties given", func() {
+			var handle string
+
 			BeforeEach(func() {
+				handle = uuid.NewV4().String()
 				body = &bytes.Buffer{}
 				_ = json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-					Handle: "some-handle",
+					Handle: handle,
 					Strategy: encStrategy(map[string]string{
 						"type": "empty",
 					}),
@@ -1008,7 +1019,7 @@ var _ = Describe("Volume Server", func() {
 
 			It("writes a nice JSON", func() {
 				Expect(recorder.Body).To(ContainSubstring(`"path":`))
-				Expect(recorder.Body).To(ContainSubstring(`"handle":"some-handle"`))
+				Expect(recorder.Body).To(ContainSubstring(fmt.Sprintf(`"handle":"%s"`, handle)))
 			})
 
 			Context("when handle is not provided in request", func() {
@@ -1076,7 +1087,7 @@ var _ = Describe("Volume Server", func() {
 				BeforeEach(func() {
 					body = &bytes.Buffer{}
 					_ = json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-						Handle: "some-handle",
+						Handle: uuid.NewV4().String(),
 						Strategy: encStrategy(map[string]string{
 							"type": "grime",
 						}),
@@ -1104,7 +1115,7 @@ var _ = Describe("Volume Server", func() {
 				BeforeEach(func() {
 					body = &bytes.Buffer{}
 					_ = json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-						Handle: "some-handle",
+						Handle: uuid.NewV4().String(),
 						Strategy: encStrategy(map[string]string{
 							"type": "cow",
 						}),
@@ -1161,8 +1172,9 @@ var _ = Describe("Volume Server", func() {
 	Describe("creating a volume asynchronously", func() {
 		It("returns a volume future", func() {
 			body := &bytes.Buffer{}
+			handle := uuid.NewV4().String()
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle-1",
+				Handle: handle,
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
@@ -1180,14 +1192,15 @@ var _ = Describe("Volume Server", func() {
 			var volumeFuture baggageclaim.VolumeFutureResponse
 			err = json.NewDecoder(recorder.Body).Decode(&volumeFuture)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(volumeFuture.Handle).To(Equal("some-handle-1"))
+			Expect(volumeFuture.Handle).To(Equal(handle))
 		})
 
 		Context("after creating a future", func() {
 			It("returns a volume as soon as it has been created", func() {
 				body := &bytes.Buffer{}
+				handle := uuid.NewV4().String()
 				err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-					Handle: "some-handle-2",
+					Handle: handle,
 					Strategy: encStrategy(map[string]string{
 						"type": "empty",
 					}),
@@ -1230,8 +1243,8 @@ var _ = Describe("Volume Server", func() {
 						Expect(err).NotTo(HaveOccurred())
 						return volumeResponse
 					}, Equal(baggageclaim.VolumeResponse{
-						Handle:     "some-handle-2",
-						Path:       filepath.Join(volumeDir, "live", "some-handle-2", "volume"),
+						Handle:     handle,
+						Path:       filepath.Join(volumeDir, "live", handle, "volume"),
 						Properties: nil,
 					})),
 				))
@@ -1239,8 +1252,9 @@ var _ = Describe("Volume Server", func() {
 
 			It("can be canceled", func() {
 				body := &bytes.Buffer{}
+				handle := uuid.NewV4().String()
 				err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-					Handle: "some-handle-3",
+					Handle: handle,
 					Strategy: encStrategy(map[string]string{
 						"type": "empty",
 					}),
@@ -1284,7 +1298,7 @@ var _ = Describe("Volume Server", func() {
 			// Create a volume to stream out
 			body := &bytes.Buffer{}
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),

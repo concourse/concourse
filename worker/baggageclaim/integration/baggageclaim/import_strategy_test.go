@@ -3,6 +3,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"uuid"
 
 	"github.com/concourse/concourse/v8/go-archive/tgzfs"
 	. "github.com/onsi/ginkgo/v2"
@@ -113,7 +114,7 @@ var _ = Describe("Import Strategy", func() {
 
 			JustBeforeEach(func() {
 				var err error
-				volume, err = client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{
+				volume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{
 					Strategy: strategy,
 				})
 				Expect(err).NotTo(HaveOccurred())

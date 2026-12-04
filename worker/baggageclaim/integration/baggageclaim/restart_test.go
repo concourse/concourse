@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"uuid"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -26,7 +28,7 @@ var _ = Describe("Restarting", func() {
 	})
 
 	It("can get volumes after the process restarts", func() {
-		createdVolume, err := client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{})
+		createdVolume, err := client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{})
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(runner.CurrentHandles()).To(ConsistOf(createdVolume.Handle()))

@@ -50,6 +50,11 @@ func (u IDMap) MaxValid() (int, error) {
 		m = min(container+size-1, uint(maxInt))
 	}
 
+	err = scanner.Err()
+	if err != nil {
+		return 0, err
+	}
+
 	return int(m), nil
 }
 

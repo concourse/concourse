@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"uuid"
+
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -26,13 +28,13 @@ var _ = Describe("Copy On Write Strategy", func() {
 	Describe("API", func() {
 		Describe("POST /volumes with strategy: cow", func() {
 			It("creates a copy of the volume", func() {
-				parentVolume, err := client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{})
+				parentVolume, err := client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{})
 				Expect(err).NotTo(HaveOccurred())
 
 				dataInParent := writeData(parentVolume.Path())
 				Expect(dataExistsInVolume(dataInParent, parentVolume.Path())).To(BeTrue())
 
-				childVolume, err := client.CreateVolume(ctx, "another-handle", baggageclaim.VolumeSpec{
+				childVolume, err := client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{
 					Strategy: baggageclaim.COWStrategy{
 						Parent: parentVolume,
 					},
