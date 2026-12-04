@@ -63,6 +63,8 @@ type FilesystemLiveVolume interface {
 	// error if the file does not exist or if the given path tries to escape the
 	// volume.
 	FilePath(name string) (string, error)
+	// StreamOutPath preserves the final symlink when its target is not a directory.
+	StreamOutPath(name string) (string, error)
 	// Creates the given path within the volume. If the path tries to escape the
 	// volume an error is returned.
 	MkdirAll(name string, perm os.FileMode) error
@@ -440,6 +442,44 @@ func (vol *liveVolume) FilePath(name string) (string, error) {
 	}
 	defer r.Close()
 
+	return rootedFilePath(r, name)
+}
+
+func (vol *liveVolume) StreamOutPath(name string) (string, error) {
+	r, err := os.OpenRoot(vol.DataPath())
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+
+	entry, err := r.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if entry.Mode()&os.ModeSymlink == 0 {
+		return rootedFilePath(r, name)
+	}
+
+	target, err := r.Stat(name)
+	if err != nil {
+		return "", err
+	}
+	if target.IsDir() {
+		return rootedFilePath(r, name)
+	}
+
+	parent, base := filepath.Split(name)
+	if parent == "" {
+		parent = "."
+	}
+	dir, err := rootedFilePath(r, parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, base), nil
+}
+
+func rootedFilePath(r *os.Root, name string) (string, error) {
 	f, err := openForPath(r, name)
 	if err != nil {
 		return "", err

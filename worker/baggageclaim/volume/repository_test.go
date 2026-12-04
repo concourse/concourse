@@ -1230,7 +1230,7 @@ var _ = Describe("Repository", func() {
 				Expect(os.WriteFile(tempFilePath, []byte("hello-world"), 0600)).To(Succeed())
 
 				fakeVolume = new(volumefakes.FakeFilesystemLiveVolume)
-				fakeVolume.FilePathReturns(tempFilePath, nil)
+				fakeVolume.StreamOutPathReturns(tempFilePath, nil)
 				fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
 			})
 
@@ -1271,7 +1271,7 @@ var _ = Describe("Repository", func() {
 					})
 					It("should not fail", func() {
 						Expect(streamErr).ToNot(HaveOccurred())
-						Expect(fakeVolume.FilePathArgsForCall(0)).To(Equal(filepath.Base(tempFilePath)))
+						Expect(fakeVolume.StreamOutPathArgsForCall(0)).To(Equal(filepath.Base(tempFilePath)))
 					})
 					It("should receive the http request", func() {
 						Expect(serverCalled).To(BeTrue())
@@ -1523,12 +1523,12 @@ var _ = Describe("Repository", func() {
 		It("resolves a leading-slash path within the volume", func() {
 			fakeVolume := new(volumefakes.FakeFilesystemLiveVolume)
 			source := filepath.Join(GinkgoT().TempDir(), "nested", "file")
-			fakeVolume.FilePathReturns(source, nil)
+			fakeVolume.StreamOutPathReturns(source, nil)
 			fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
 
 			err := streamingRepo.StreamOut(context.Background(), "some-handle", "/nested/file", baggageclaim.GzipEncoding, new(bytes.Buffer))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(fakeVolume.FilePathArgsForCall(0)).To(Equal("nested/file"))
+			Expect(fakeVolume.StreamOutPathArgsForCall(0)).To(Equal("nested/file"))
 			_, streamedSource, _ := fakeGzipStreamer.OutArgsForCall(0)
 			Expect(streamedSource).To(Equal(source))
 		})

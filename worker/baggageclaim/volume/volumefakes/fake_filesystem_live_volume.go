@@ -150,6 +150,19 @@ type FakeFilesystemLiveVolume struct {
 	storePropertiesReturnsOnCall map[int]struct {
 		result1 error
 	}
+	StreamOutPathStub        func(string) (string, error)
+	streamOutPathMutex       sync.RWMutex
+	streamOutPathArgsForCall []struct {
+		arg1 string
+	}
+	streamOutPathReturns struct {
+		result1 string
+		result2 error
+	}
+	streamOutPathReturnsOnCall map[int]struct {
+		result1 string
+		result2 error
+	}
 	invocations      map[string][][]interface{}
 	invocationsMutex sync.RWMutex
 }
@@ -858,6 +871,70 @@ func (fake *FakeFilesystemLiveVolume) StorePropertiesReturnsOnCall(i int, result
 	fake.storePropertiesReturnsOnCall[i] = struct {
 		result1 error
 	}{result1}
+}
+
+func (fake *FakeFilesystemLiveVolume) StreamOutPath(arg1 string) (string, error) {
+	fake.streamOutPathMutex.Lock()
+	ret, specificReturn := fake.streamOutPathReturnsOnCall[len(fake.streamOutPathArgsForCall)]
+	fake.streamOutPathArgsForCall = append(fake.streamOutPathArgsForCall, struct {
+		arg1 string
+	}{arg1})
+	stub := fake.StreamOutPathStub
+	fakeReturns := fake.streamOutPathReturns
+	fake.recordInvocation("StreamOutPath", []interface{}{arg1})
+	fake.streamOutPathMutex.Unlock()
+	if stub != nil {
+		return stub(arg1)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *FakeFilesystemLiveVolume) StreamOutPathCallCount() int {
+	fake.streamOutPathMutex.RLock()
+	defer fake.streamOutPathMutex.RUnlock()
+	return len(fake.streamOutPathArgsForCall)
+}
+
+func (fake *FakeFilesystemLiveVolume) StreamOutPathCalls(stub func(string) (string, error)) {
+	fake.streamOutPathMutex.Lock()
+	defer fake.streamOutPathMutex.Unlock()
+	fake.StreamOutPathStub = stub
+}
+
+func (fake *FakeFilesystemLiveVolume) StreamOutPathArgsForCall(i int) string {
+	fake.streamOutPathMutex.RLock()
+	defer fake.streamOutPathMutex.RUnlock()
+	argsForCall := fake.streamOutPathArgsForCall[i]
+	return argsForCall.arg1
+}
+
+func (fake *FakeFilesystemLiveVolume) StreamOutPathReturns(result1 string, result2 error) {
+	fake.streamOutPathMutex.Lock()
+	defer fake.streamOutPathMutex.Unlock()
+	fake.StreamOutPathStub = nil
+	fake.streamOutPathReturns = struct {
+		result1 string
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeFilesystemLiveVolume) StreamOutPathReturnsOnCall(i int, result1 string, result2 error) {
+	fake.streamOutPathMutex.Lock()
+	defer fake.streamOutPathMutex.Unlock()
+	fake.StreamOutPathStub = nil
+	if fake.streamOutPathReturnsOnCall == nil {
+		fake.streamOutPathReturnsOnCall = make(map[int]struct {
+			result1 string
+			result2 error
+		})
+	}
+	fake.streamOutPathReturnsOnCall[i] = struct {
+		result1 string
+		result2 error
+	}{result1, result2}
 }
 
 func (fake *FakeFilesystemLiveVolume) Invocations() map[string][][]interface{} {

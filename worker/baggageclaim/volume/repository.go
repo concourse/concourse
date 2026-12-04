@@ -554,7 +554,7 @@ func (repo *repository) StreamOut(ctx context.Context,
 		// request is for the entire volume
 		srcPath = volume.DataPath()
 	default:
-		srcPath, err = volume.FilePath(path)
+		srcPath, err = volume.StreamOutPath(path)
 		if err != nil {
 			return err
 		}
@@ -631,7 +631,7 @@ func (repo *repository) StreamP2pOut(ctx context.Context,
 		// request is for the entire volume
 		srcPath = volume.DataPath()
 	default:
-		srcPath, err = volume.FilePath(path)
+		srcPath, err = volume.StreamOutPath(path)
 		if err != nil {
 			return 0, err
 		}

@@ -189,6 +189,30 @@ var _ = Describe("Filesystem", func() {
 			Entry("follows a relative symlink to a file inside the volume", filepath.Join("nested", "file"), true),
 			Entry("rejects a relative symlink to a file outside the volume", filepath.Join("..", "outside"), false),
 		)
+
+		DescribeTable("resolves stream-out paths",
+			func(target, expected string) {
+				err := os.Symlink(target, filepath.Join(liveVolume.DataPath(), "link"))
+				if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+					Skip("creating symlinks requires an additional Windows privilege")
+				}
+				Expect(err).NotTo(HaveOccurred())
+
+				path, err := liveVolume.StreamOutPath("link")
+				if expected == "" {
+					Expect(err).To(HaveOccurred())
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				root, err := filepath.EvalSymlinks(liveVolume.DataPath())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(path).To(Equal(filepath.Join(root, expected)))
+			},
+			Entry("preserves a symlink to a file", filepath.Join("nested", "file"), "link"),
+			Entry("resolves a symlink to a directory", "nested", "nested"),
+			Entry("rejects a symlink beyond the volume", filepath.Join("..", "outside"), ""),
+			Entry("rejects a dangling symlink", "missing", ""),
+		)
 	})
 
 	Context("with a live volume", func() {
