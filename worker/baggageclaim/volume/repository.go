@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -427,6 +426,11 @@ func (repo *repository) StreamIn(ctx context.Context,
 	limitInMB float64,
 	stream io.Reader,
 ) (_ bool, err error) {
+	path = strings.TrimLeft(path, "/")
+	if path == "" {
+		path = "."
+	}
+
 	ctx, span := tracing.StartSpan(ctx, "volumeRepository.StreamIn", tracing.Attrs{
 		"volume":   handle,
 		"sub-path": path,
@@ -451,22 +455,11 @@ func (repo *repository) StreamIn(ctx context.Context,
 		return false, ErrVolumeDoesNotExist
 	}
 
-	destinationPath := filepath.Join(volume.DataPath(), filepath.Clean("/"+path))
-	if !strings.HasPrefix(destinationPath, volume.DataPath()) {
-		err = fmt.Errorf("path '%s' is outside the volume data path '%s'", destinationPath, volume.DataPath())
-		logger.Error("path-outside-volume", err)
-		return false, err
-	}
-
-	logger = logger.WithData(lager.Data{
-		"full-path": destinationPath,
-	})
-
-	err = os.MkdirAll(destinationPath, 0755)
+	err = volume.MkdirAll(path, 0755)
 	if err != nil {
 		if os.IsExist(err) {
 			// If path exists, verify it's a directory
-			fi, statErr := os.Stat(destinationPath)
+			fi, statErr := volume.Stat(path)
 			if statErr != nil {
 				logger.Error("failed-to-stat-existing-path", statErr)
 				return false, statErr
@@ -479,6 +472,12 @@ func (repo *repository) StreamIn(ctx context.Context,
 			logger.Error("failed-to-create-destination-path", err)
 			return false, err
 		}
+	}
+
+	destinationPath, err := volume.FilePath(path)
+	if err != nil {
+		logger.Error("failed-to-get-destination-path", err)
+		return false, err
 	}
 
 	privileged, err := volume.LoadPrivileged()
@@ -548,11 +547,17 @@ func (repo *repository) StreamOut(ctx context.Context,
 		return ErrVolumeDoesNotExist
 	}
 
-	srcPath := filepath.Join(volume.DataPath(), filepath.Clean("/"+path))
-	if !strings.HasPrefix(srcPath, volume.DataPath()) {
-		err = fmt.Errorf("path '%s' is outside the volume data path '%s'", srcPath, volume.DataPath())
-		logger.Error("path-outside-volume", err)
-		return err
+	var srcPath string
+	path = strings.TrimLeft(path, "/")
+	switch path {
+	case "", ".":
+		// request is for the entire volume
+		srcPath = volume.DataPath()
+	default:
+		srcPath, err = volume.FilePath(path)
+		if err != nil {
+			return err
+		}
 	}
 
 	logger = logger.WithData(lager.Data{
@@ -619,11 +624,17 @@ func (repo *repository) StreamP2pOut(ctx context.Context,
 		return 0, ErrVolumeDoesNotExist
 	}
 
-	srcPath := filepath.Join(volume.DataPath(), filepath.Clean("/"+path))
-	if !strings.HasPrefix(srcPath, volume.DataPath()) {
-		err = fmt.Errorf("path '%s' is outside the volume data path '%s'", srcPath, volume.DataPath())
-		logger.Error("path-outside-volume", err)
-		return 0, err
+	var srcPath string
+	path = strings.TrimLeft(path, "/")
+	switch path {
+	case "", ".":
+		// request is for the entire volume
+		srcPath = volume.DataPath()
+	default:
+		srcPath, err = volume.FilePath(path)
+		if err != nil {
+			return 0, err
+		}
 	}
 
 	logger = logger.WithData(lager.Data{

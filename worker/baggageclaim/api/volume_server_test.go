@@ -767,7 +767,7 @@ var _ = Describe("Volume Server", func() {
 
 		Context("when using an unsupported encoding", func() {
 			It("returns 400 when err is UnsupportedEncodingError", func() {
-				request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-out?path=%s", myVolume.Handle, "dest-path"), nil)
+				request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-out", myVolume.Handle), nil)
 				Expect(err).NotTo(HaveOccurred())
 				request.Header.Set("Accept-Encoding", "unsupported")
 				recorder := httptest.NewRecorder()
@@ -1316,7 +1316,7 @@ var _ = Describe("Volume Server", func() {
 			handler.ServeHTTP(recorder, request)
 
 			Expect(recorder.Code).To(Equal(200)) // status code should always be 200, error is in body
-			Expect(recorder.Body.String()).To(MatchRegexp("failed to compress source volume: .*: (no such file or directory|The system cannot find the file specified)"))
+			Expect(recorder.Body.String()).To(MatchRegexp("failed to stream p2p out from volume: .*: (no such file or directory|The system cannot find the file specified)"))
 		})
 
 		DescribeTable("validates the streamInURL", func(streamInP2pURL string, expectedStatus int, match OmegaMatcher) {

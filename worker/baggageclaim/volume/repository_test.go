@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/concourse/concourse/v8/go-archive/tgzfs"
 
@@ -1167,19 +1166,16 @@ var _ = Describe("Repository", func() {
 			serverResponseCode int
 			serverReadBytes    []byte
 			serverTraceparent  string
-			tempFile           *os.File
+			tempFilePath       string
 		)
+
 		BeforeEach(func() {
-			var err error
-			tempFile, err = os.CreateTemp("", "StreamP2pOutTest")
-			Expect(err).ToNot(HaveOccurred())
+			tempFilePath = filepath.Join(GinkgoT().TempDir(), "StreamP2pOutTest")
 		})
+
 		AfterEach(func() {
 			if server != nil {
 				server.Close()
-			}
-			if tempFile != nil {
-				os.Remove(tempFile.Name())
 			}
 		})
 
@@ -1197,7 +1193,7 @@ var _ = Describe("Repository", func() {
 				Expect(err).ToNot(HaveOccurred())
 			}))
 			ctx := tracing.Extract(context.Background(), propagation.MapCarrier{"traceparent": traceparent})
-			streamedBytes, streamErr = repository.StreamP2pOut(ctx, "some-handle", filepath.Base(tempFile.Name()), baggageclaim.GzipEncoding, server.URL)
+			streamedBytes, streamErr = repository.StreamP2pOut(ctx, "some-handle", "/"+filepath.Base(tempFilePath), baggageclaim.GzipEncoding, server.URL)
 		})
 
 		Context("when lookup volume fails", func() {
@@ -1231,11 +1227,10 @@ var _ = Describe("Repository", func() {
 				fakeVolume *volumefakes.FakeFilesystemLiveVolume
 			)
 			BeforeEach(func() {
-				tempFile.WriteString("hello-world")
-				tempFile.Close()
+				Expect(os.WriteFile(tempFilePath, []byte("hello-world"), 0600)).To(Succeed())
 
 				fakeVolume = new(volumefakes.FakeFilesystemLiveVolume)
-				fakeVolume.DataPathReturns(filepath.Dir(tempFile.Name()))
+				fakeVolume.FilePathReturns(tempFilePath, nil)
 				fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
 			})
 
@@ -1276,6 +1271,7 @@ var _ = Describe("Repository", func() {
 					})
 					It("should not fail", func() {
 						Expect(streamErr).ToNot(HaveOccurred())
+						Expect(fakeVolume.FilePathArgsForCall(0)).To(Equal(filepath.Base(tempFilePath)))
 					})
 					It("should receive the http request", func() {
 						Expect(serverCalled).To(BeTrue())
@@ -1288,7 +1284,7 @@ var _ = Describe("Repository", func() {
 					})
 					It("remote should receive bytes", func() {
 						b := new(bytes.Buffer)
-						err := tgzfs.Compress(b, filepath.Dir(tempFile.Name()), filepath.Base(tempFile.Name()))
+						err := tgzfs.Compress(b, filepath.Dir(tempFilePath), filepath.Base(tempFilePath))
 						Expect(err).ToNot(HaveOccurred())
 						Expect(len(serverReadBytes)).To(Equal(len(b.Bytes())))
 						n := len(serverReadBytes)
@@ -1319,63 +1315,175 @@ var _ = Describe("Repository", func() {
 		})
 	})
 
-	Describe("StreamIn path traversal prevention", func() {
+	Describe("StreamIn", func() {
+		const (
+			handle   = "some-handle"
+			subPath  = "nested/destination"
+			dataPath = "volume-data"
+			payload  = "some tar content"
+		)
+
 		var (
-			fakeGzipStreamer *volumefakes.FakeStreamer
-			fakeVolume       *volumefakes.FakeFilesystemLiveVolume
-			traversalRepo    volume.Repository
-			volumeDataDir    string
+			fakeVolume  *volumefakes.FakeFilesystemLiveVolume
+			streamers   map[baggageclaim.Encoding]*volumefakes.FakeStreamer
+			destination string
+			setupErr    = errors.New("stream setup failed")
 		)
 
 		BeforeEach(func() {
-			var err error
-			volumeDataDir, err = os.MkdirTemp("", "stream-in-vol-*")
-			Expect(err).NotTo(HaveOccurred())
+			destination = filepath.Join(dataPath, "resolved-destination")
+			fakeVolume = new(volumefakes.FakeFilesystemLiveVolume)
+			fakeVolume.DataPathReturns(dataPath)
+			fakeVolume.FilePathReturns(destination, nil)
+			fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
 
-			fakeGzipStreamer = new(volumefakes.FakeStreamer)
-			traversalRepo = volume.NewRepositoryWithStreamers(
+			streamers = map[baggageclaim.Encoding]*volumefakes.FakeStreamer{
+				baggageclaim.GzipEncoding: new(volumefakes.FakeStreamer),
+				baggageclaim.ZstdEncoding: new(volumefakes.FakeStreamer),
+				baggageclaim.S2Encoding:   new(volumefakes.FakeStreamer),
+				baggageclaim.RawEncoding:  new(volumefakes.FakeStreamer),
+			}
+			repository = volume.NewRepositoryWithStreamers(
 				fakeFilesystem, fakeLocker,
 				fakePrivilegedNamespacer, fakeUnprivilegedNamespacer,
-				fakeGzipStreamer,
-				new(volumefakes.FakeStreamer),
-				new(volumefakes.FakeStreamer),
-				new(volumefakes.FakeStreamer),
+				streamers[baggageclaim.GzipEncoding],
+				streamers[baggageclaim.ZstdEncoding],
+				streamers[baggageclaim.S2Encoding],
+				streamers[baggageclaim.RawEncoding],
 			)
-
-			fakeVolume = new(volumefakes.FakeFilesystemLiveVolume)
-			fakeVolume.DataPathReturns(volumeDataDir)
-			fakeVolume.LoadPrivilegedReturns(false, nil)
-			fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
 		})
 
-		AfterEach(func() {
-			os.RemoveAll(volumeDataDir)
-		})
+		DescribeTable("streams into the resolved destination",
+			func(requestPath string, encoding baggageclaim.Encoding, privileged bool) {
+				fakeVolume.LoadPrivilegedReturns(privileged, nil)
 
-		DescribeTable("destination path stays within the volume",
-			func(inputPath string, skipOnWindows bool) {
-				if skipOnWindows {
-					Skip("skipped on Windows")
-				}
-
-				badStream, err := traversalRepo.StreamIn(context.Background(), "some-handle", inputPath,
-					baggageclaim.GzipEncoding, 0, strings.NewReader(""))
-				Expect(err).ToNot(HaveOccurred())
+				badStream, err := repository.StreamIn(context.Background(), handle, requestPath, encoding, 0, bytes.NewBufferString(payload))
+				Expect(err).NotTo(HaveOccurred())
 				Expect(badStream).To(BeFalse())
 
-				Expect(fakeGzipStreamer.InCallCount()).To(Equal(1))
-				_, destPath, _ := fakeGzipStreamer.InArgsForCall(0)
-				Expect(destPath).To(HavePrefix(volumeDataDir),
-					"streamer must not receive a path outside the volume directory")
+				Expect(fakeFilesystem.LookupVolumeCallCount()).To(Equal(1))
+				Expect(fakeFilesystem.LookupVolumeArgsForCall(0)).To(Equal(handle))
+				Expect(fakeVolume.MkdirAllCallCount()).To(Equal(1))
+				path, mode := fakeVolume.MkdirAllArgsForCall(0)
+				Expect(path).To(Equal(subPath))
+				Expect(mode).To(Equal(os.FileMode(0755)))
+				Expect(fakeVolume.FilePathCallCount()).To(Equal(1))
+				Expect(fakeVolume.FilePathArgsForCall(0)).To(Equal(subPath))
+				Expect(fakeVolume.StatCallCount()).To(BeZero())
+
+				for otherEncoding, streamer := range streamers {
+					if otherEncoding != encoding {
+						Expect(streamer.InCallCount()).To(BeZero())
+					}
+				}
+				streamer := streamers[encoding]
+				Expect(streamer.InCallCount()).To(Equal(1))
+				reader, path, streamPrivileged := streamer.InArgsForCall(0)
+				Expect(path).To(Equal(destination))
+				Expect(streamPrivileged).To(Equal(privileged))
+				Expect(io.ReadAll(reader)).To(Equal([]byte(payload)))
+
+				namespacer, unusedNamespacer := fakeUnprivilegedNamespacer, fakePrivilegedNamespacer
+				if privileged {
+					namespacer, unusedNamespacer = fakePrivilegedNamespacer, fakeUnprivilegedNamespacer
+				}
+				Expect(namespacer.NamespacePathCallCount()).To(Equal(1))
+				_, namespacedPath := namespacer.NamespacePathArgsForCall(0)
+				Expect(namespacedPath).To(Equal(dataPath))
+				Expect(unusedNamespacer.NamespacePathCallCount()).To(BeZero())
 			},
-			Entry("single parent-dir traversal", "../outside", false),
-			Entry("multi-level parent-dir traversal", "a/../../outside", false),
-			Entry("embedded parent-dir component", "foo/../bar", false),
-			// Skipping on Windows because we end up trying to make a folder
-			// named '....' which Windows does not allow
-			Entry("quadruple-dot escape attempt", "....//escape", true),
-			Entry("absolute path component", "//absolute", false),
+			Entry("gzip", subPath, baggageclaim.GzipEncoding, false),
+			Entry("gzip with a leading slash", "/"+subPath, baggageclaim.GzipEncoding, false),
+			Entry("zstd with a privileged volume", subPath, baggageclaim.ZstdEncoding, true),
+			Entry("s2", subPath, baggageclaim.S2Encoding, false),
+			Entry("raw", subPath, baggageclaim.RawEncoding, false),
 		)
+
+		Context("when creating the destination reports it already exists", func() {
+			BeforeEach(func() {
+				fakeVolume.MkdirAllReturns(os.ErrExist)
+			})
+
+			AfterEach(func() {
+				Expect(fakeVolume.StatCallCount()).To(Equal(1))
+				Expect(fakeVolume.StatArgsForCall(0)).To(Equal(subPath))
+			})
+
+			It("uses the destination if it is a directory", func() {
+				info, err := os.Stat(GinkgoT().TempDir())
+				Expect(err).NotTo(HaveOccurred())
+				fakeVolume.StatReturns(info, nil)
+
+				badStream, err := repository.StreamIn(context.Background(), handle, subPath, baggageclaim.GzipEncoding, 0, bytes.NewBufferString(payload))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(badStream).To(BeFalse())
+				Expect(streamers[baggageclaim.GzipEncoding].InCallCount()).To(Equal(1))
+			})
+
+			It("rejects an existing file", func() {
+				path := filepath.Join(GinkgoT().TempDir(), "file")
+				Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
+				info, err := os.Stat(path)
+				Expect(err).NotTo(HaveOccurred())
+				fakeVolume.StatReturns(info, nil)
+
+				badStream, err := repository.StreamIn(context.Background(), handle, subPath, baggageclaim.GzipEncoding, 0, bytes.NewBufferString(payload))
+				Expect(err).To(MatchError(ContainSubstring("destination exists but is not a directory")))
+				Expect(errors.Is(err, os.ErrExist)).To(BeTrue())
+				Expect(badStream).To(BeFalse())
+				Expect(fakeVolume.FilePathCallCount()).To(BeZero())
+				Expect(streamers[baggageclaim.GzipEncoding].InCallCount()).To(BeZero())
+			})
+		})
+
+		DescribeTable("returns setup errors before invoking a streamer",
+			func(setup func(), encoding baggageclaim.Encoding, expectedErr error) {
+				setup()
+
+				badStream, err := repository.StreamIn(context.Background(), handle, subPath, encoding, 0, bytes.NewBufferString(payload))
+				Expect(err).To(MatchError(expectedErr))
+				Expect(badStream).To(BeFalse())
+				for _, streamer := range streamers {
+					Expect(streamer.InCallCount()).To(BeZero())
+				}
+			},
+			Entry("volume lookup fails", func() { fakeFilesystem.LookupVolumeReturns(nil, false, setupErr) }, baggageclaim.GzipEncoding, setupErr),
+			Entry("volume is missing", func() { fakeFilesystem.LookupVolumeReturns(nil, false, nil) }, baggageclaim.GzipEncoding, volume.ErrVolumeDoesNotExist),
+			Entry("directory creation fails", func() { fakeVolume.MkdirAllReturns(setupErr) }, baggageclaim.GzipEncoding, setupErr),
+			Entry("stat fails", func() {
+				fakeVolume.MkdirAllReturns(os.ErrExist)
+				fakeVolume.StatReturns(nil, setupErr)
+			}, baggageclaim.GzipEncoding, setupErr),
+			Entry("destination resolution fails", func() { fakeVolume.FilePathReturns("", setupErr) }, baggageclaim.GzipEncoding, setupErr),
+			Entry("loading privileges fails", func() { fakeVolume.LoadPrivilegedReturns(false, setupErr) }, baggageclaim.GzipEncoding, setupErr),
+			Entry("namespacing fails", func() { fakeUnprivilegedNamespacer.NamespacePathReturns(setupErr) }, baggageclaim.GzipEncoding, setupErr),
+			Entry("encoding is unsupported", func() {}, baggageclaim.Encoding("unsupported"), volume.ErrUnsupportedStreamEncoding),
+		)
+
+		It("returns the streamer's error and bad-stream flag", func() {
+			streamErr := errors.New("unpacking failed")
+			streamers[baggageclaim.GzipEncoding].InReturns(true, streamErr)
+
+			badStream, err := repository.StreamIn(context.Background(), handle, subPath, baggageclaim.GzipEncoding, 0, bytes.NewBufferString(payload))
+			Expect(err).To(MatchError(streamErr))
+			Expect(badStream).To(BeTrue())
+		})
+
+		It("preserves the size limit error when the streamer reports a read failure", func() {
+			const limit = 4
+			limitErr := volume.ErrExceedStreamLimit{Limit: limit}
+			streamers[baggageclaim.GzipEncoding].InStub = func(reader io.Reader, _ string, _ bool) (bool, error) {
+				data, err := io.ReadAll(reader)
+				Expect(data).To(Equal([]byte(payload[:limit])))
+				Expect(err).To(MatchError(limitErr))
+				return true, errors.New("unpacking failed")
+			}
+
+			badStream, err := repository.StreamIn(context.Background(), handle, subPath, baggageclaim.GzipEncoding, float64(limit)/(1024*1024), bytes.NewBufferString(payload))
+			Expect(err).To(MatchError(ContainSubstring("unpacking failed")))
+			Expect(errors.Is(err, limitErr)).To(BeTrue())
+			Expect(badStream).To(BeTrue())
+		})
 	})
 
 	Describe("StreamOut tracing", func() {
@@ -1404,12 +1512,25 @@ var _ = Describe("Repository", func() {
 			)
 
 			fakeVolume := new(volumefakes.FakeFilesystemLiveVolume)
-			fakeVolume.DataPathReturns(filepath.FromSlash("/data/volume-root"))
+			fakeVolume.DataPathReturns(GinkgoT().TempDir())
 			fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
 		})
 
 		AfterEach(func() {
 			tracing.Configured = false
+		})
+
+		It("resolves a leading-slash path within the volume", func() {
+			fakeVolume := new(volumefakes.FakeFilesystemLiveVolume)
+			source := filepath.Join(GinkgoT().TempDir(), "nested", "file")
+			fakeVolume.FilePathReturns(source, nil)
+			fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
+
+			err := streamingRepo.StreamOut(context.Background(), "some-handle", "/nested/file", baggageclaim.GzipEncoding, new(bytes.Buffer))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fakeVolume.FilePathArgsForCall(0)).To(Equal("nested/file"))
+			_, streamedSource, _ := fakeGzipStreamer.OutArgsForCall(0)
+			Expect(streamedSource).To(Equal(source))
 		})
 
 		It("records the bytes written on its span", func() {
@@ -1436,103 +1557,6 @@ var _ = Describe("Repository", func() {
 			Expect(spanRecorder.Ended()).To(HaveLen(1))
 			Expect(spanRecorder.Ended()[0].Attributes()).To(ContainElement(attribute.Int64("streamed-bytes", 8)))
 		})
-	})
-
-	Describe("StreamOut path traversal prevention", func() {
-		var (
-			fakeGzipStreamer *volumefakes.FakeStreamer
-			fakeVolume       *volumefakes.FakeFilesystemLiveVolume
-			traversalRepo    volume.Repository
-			volumeDataPath   = filepath.FromSlash("/data/volume-root")
-		)
-
-		BeforeEach(func() {
-			fakeGzipStreamer = new(volumefakes.FakeStreamer)
-			traversalRepo = volume.NewRepositoryWithStreamers(
-				fakeFilesystem, fakeLocker,
-				fakePrivilegedNamespacer, fakeUnprivilegedNamespacer,
-				fakeGzipStreamer,
-				new(volumefakes.FakeStreamer),
-				new(volumefakes.FakeStreamer),
-				new(volumefakes.FakeStreamer),
-			)
-
-			fakeVolume = new(volumefakes.FakeFilesystemLiveVolume)
-			fakeVolume.DataPathReturns(volumeDataPath)
-			fakeVolume.LoadPrivilegedReturns(false, nil)
-			fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
-		})
-
-		DescribeTable("source path stays within the volume",
-			func(inputPath string) {
-				err := traversalRepo.StreamOut(context.Background(), "some-handle", inputPath,
-					baggageclaim.GzipEncoding, new(bytes.Buffer))
-				Expect(err).ToNot(HaveOccurred())
-
-				Expect(fakeGzipStreamer.OutCallCount()).To(Equal(1))
-				_, srcPath, _ := fakeGzipStreamer.OutArgsForCall(0)
-				Expect(srcPath).To(HavePrefix(volumeDataPath),
-					"streamer must not receive a path outside the volume directory")
-			},
-			Entry("single parent-dir traversal", "../outside"),
-			Entry("multi-level parent-dir traversal", "a/../../outside"),
-			Entry("embedded parent-dir component", "foo/../bar"),
-			Entry("quadruple-dot escape attempt", "....//escape"),
-			Entry("absolute path component", "//absolute"),
-		)
-	})
-
-	Describe("StreamP2pOut path traversal prevention", func() {
-		var (
-			fakeGzipStreamer *volumefakes.FakeStreamer
-			fakeVolume       *volumefakes.FakeFilesystemLiveVolume
-			traversalRepo    volume.Repository
-			streamInServer   *httptest.Server
-			volumeDataPath   = filepath.FromSlash("/data/volume-root")
-		)
-
-		BeforeEach(func() {
-			streamInServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
-			}))
-
-			fakeGzipStreamer = new(volumefakes.FakeStreamer)
-			traversalRepo = volume.NewRepositoryWithStreamers(
-				fakeFilesystem, fakeLocker,
-				fakePrivilegedNamespacer, fakeUnprivilegedNamespacer,
-				fakeGzipStreamer,
-				new(volumefakes.FakeStreamer),
-				new(volumefakes.FakeStreamer),
-				new(volumefakes.FakeStreamer),
-			)
-
-			fakeVolume = new(volumefakes.FakeFilesystemLiveVolume)
-			fakeVolume.DataPathReturns(volumeDataPath)
-			fakeVolume.LoadPrivilegedReturns(false, nil)
-			fakeFilesystem.LookupVolumeReturns(fakeVolume, true, nil)
-		})
-
-		AfterEach(func() {
-			streamInServer.Close()
-		})
-
-		DescribeTable("source path stays within the volume",
-			func(inputPath string) {
-				_, err := traversalRepo.StreamP2pOut(context.Background(), "some-handle", inputPath,
-					baggageclaim.GzipEncoding, streamInServer.URL)
-				Expect(err).ToNot(HaveOccurred())
-
-				Expect(fakeGzipStreamer.OutCallCount()).To(Equal(1))
-				_, srcPath, _ := fakeGzipStreamer.OutArgsForCall(0)
-				Expect(srcPath).To(HavePrefix(volumeDataPath),
-					"streamer must not receive a path outside the volume directory")
-			},
-			Entry("single parent-dir traversal", "../outside"),
-			Entry("multi-level parent-dir traversal", "a/../../outside"),
-			Entry("embedded parent-dir component", "foo/../bar"),
-			Entry("quadruple-dot escape attempt", "....//escape"),
-			Entry("absolute path component", "//absolute"),
-		)
 	})
 
 	Describe("CleanupOrphanedVolumes", func() {

@@ -58,6 +58,17 @@ type FilesystemLiveVolume interface {
 	FilesystemVolume
 
 	NewSubvolume(handle string) (FilesystemInitVolume, error)
+
+	// Returns the full path to the given file/dir within the volume. Returns an
+	// error if the file does not exist or if the given path tries to escape the
+	// volume.
+	FilePath(name string) (string, error)
+	// Creates the given path within the volume. If the path tries to escape the
+	// volume an error is returned.
+	MkdirAll(name string, perm os.FileMode) error
+	// Calls Stat on the given path within the volume. If the path tries to
+	// escape the volume an error is returned.
+	Stat(name string) (os.FileInfo, error)
 }
 
 const (
@@ -420,6 +431,39 @@ func (vol *liveVolume) NewSubvolume(handle string) (FilesystemInitVolume, error)
 	}
 
 	return child, nil
+}
+
+func (vol *liveVolume) FilePath(name string) (string, error) {
+	r, err := os.OpenRoot(vol.DataPath())
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+
+	f, err := openForPath(r, name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	return getFilePath(f)
+}
+
+func (vol *liveVolume) MkdirAll(name string, perm os.FileMode) error {
+	r, err := os.OpenRoot(vol.DataPath())
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return r.MkdirAll(name, perm)
+}
+
+func (vol *liveVolume) Stat(name string) (os.FileInfo, error) {
+	r, err := os.OpenRoot(vol.DataPath())
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return r.Stat(name)
 }
 
 var _ FilesystemVolume = (*deadVolume)(nil)

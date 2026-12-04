@@ -2,6 +2,7 @@
 package volumefakes
 
 import (
+	"os"
 	"sync"
 
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume"
@@ -27,6 +28,19 @@ type FakeFilesystemLiveVolume struct {
 	}
 	destroyReturnsOnCall map[int]struct {
 		result1 error
+	}
+	FilePathStub        func(string) (string, error)
+	filePathMutex       sync.RWMutex
+	filePathArgsForCall []struct {
+		arg1 string
+	}
+	filePathReturns struct {
+		result1 string
+		result2 error
+	}
+	filePathReturnsOnCall map[int]struct {
+		result1 string
+		result2 error
 	}
 	HandleStub        func() string
 	handleMutex       sync.RWMutex
@@ -62,6 +76,18 @@ type FakeFilesystemLiveVolume struct {
 		result1 volume.Properties
 		result2 error
 	}
+	MkdirAllStub        func(string, os.FileMode) error
+	mkdirAllMutex       sync.RWMutex
+	mkdirAllArgsForCall []struct {
+		arg1 string
+		arg2 os.FileMode
+	}
+	mkdirAllReturns struct {
+		result1 error
+	}
+	mkdirAllReturnsOnCall map[int]struct {
+		result1 error
+	}
 	NewSubvolumeStub        func(string) (volume.FilesystemInitVolume, error)
 	newSubvolumeMutex       sync.RWMutex
 	newSubvolumeArgsForCall []struct {
@@ -88,6 +114,19 @@ type FakeFilesystemLiveVolume struct {
 		result1 volume.FilesystemLiveVolume
 		result2 bool
 		result3 error
+	}
+	StatStub        func(string) (os.FileInfo, error)
+	statMutex       sync.RWMutex
+	statArgsForCall []struct {
+		arg1 string
+	}
+	statReturns struct {
+		result1 os.FileInfo
+		result2 error
+	}
+	statReturnsOnCall map[int]struct {
+		result1 os.FileInfo
+		result2 error
 	}
 	StorePrivilegedStub        func(bool) error
 	storePrivilegedMutex       sync.RWMutex
@@ -219,6 +258,70 @@ func (fake *FakeFilesystemLiveVolume) DestroyReturnsOnCall(i int, result1 error)
 	fake.destroyReturnsOnCall[i] = struct {
 		result1 error
 	}{result1}
+}
+
+func (fake *FakeFilesystemLiveVolume) FilePath(arg1 string) (string, error) {
+	fake.filePathMutex.Lock()
+	ret, specificReturn := fake.filePathReturnsOnCall[len(fake.filePathArgsForCall)]
+	fake.filePathArgsForCall = append(fake.filePathArgsForCall, struct {
+		arg1 string
+	}{arg1})
+	stub := fake.FilePathStub
+	fakeReturns := fake.filePathReturns
+	fake.recordInvocation("FilePath", []interface{}{arg1})
+	fake.filePathMutex.Unlock()
+	if stub != nil {
+		return stub(arg1)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *FakeFilesystemLiveVolume) FilePathCallCount() int {
+	fake.filePathMutex.RLock()
+	defer fake.filePathMutex.RUnlock()
+	return len(fake.filePathArgsForCall)
+}
+
+func (fake *FakeFilesystemLiveVolume) FilePathCalls(stub func(string) (string, error)) {
+	fake.filePathMutex.Lock()
+	defer fake.filePathMutex.Unlock()
+	fake.FilePathStub = stub
+}
+
+func (fake *FakeFilesystemLiveVolume) FilePathArgsForCall(i int) string {
+	fake.filePathMutex.RLock()
+	defer fake.filePathMutex.RUnlock()
+	argsForCall := fake.filePathArgsForCall[i]
+	return argsForCall.arg1
+}
+
+func (fake *FakeFilesystemLiveVolume) FilePathReturns(result1 string, result2 error) {
+	fake.filePathMutex.Lock()
+	defer fake.filePathMutex.Unlock()
+	fake.FilePathStub = nil
+	fake.filePathReturns = struct {
+		result1 string
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeFilesystemLiveVolume) FilePathReturnsOnCall(i int, result1 string, result2 error) {
+	fake.filePathMutex.Lock()
+	defer fake.filePathMutex.Unlock()
+	fake.FilePathStub = nil
+	if fake.filePathReturnsOnCall == nil {
+		fake.filePathReturnsOnCall = make(map[int]struct {
+			result1 string
+			result2 error
+		})
+	}
+	fake.filePathReturnsOnCall[i] = struct {
+		result1 string
+		result2 error
+	}{result1, result2}
 }
 
 func (fake *FakeFilesystemLiveVolume) Handle() string {
@@ -386,6 +489,68 @@ func (fake *FakeFilesystemLiveVolume) LoadPropertiesReturnsOnCall(i int, result1
 	}{result1, result2}
 }
 
+func (fake *FakeFilesystemLiveVolume) MkdirAll(arg1 string, arg2 os.FileMode) error {
+	fake.mkdirAllMutex.Lock()
+	ret, specificReturn := fake.mkdirAllReturnsOnCall[len(fake.mkdirAllArgsForCall)]
+	fake.mkdirAllArgsForCall = append(fake.mkdirAllArgsForCall, struct {
+		arg1 string
+		arg2 os.FileMode
+	}{arg1, arg2})
+	stub := fake.MkdirAllStub
+	fakeReturns := fake.mkdirAllReturns
+	fake.recordInvocation("MkdirAll", []interface{}{arg1, arg2})
+	fake.mkdirAllMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2)
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeFilesystemLiveVolume) MkdirAllCallCount() int {
+	fake.mkdirAllMutex.RLock()
+	defer fake.mkdirAllMutex.RUnlock()
+	return len(fake.mkdirAllArgsForCall)
+}
+
+func (fake *FakeFilesystemLiveVolume) MkdirAllCalls(stub func(string, os.FileMode) error) {
+	fake.mkdirAllMutex.Lock()
+	defer fake.mkdirAllMutex.Unlock()
+	fake.MkdirAllStub = stub
+}
+
+func (fake *FakeFilesystemLiveVolume) MkdirAllArgsForCall(i int) (string, os.FileMode) {
+	fake.mkdirAllMutex.RLock()
+	defer fake.mkdirAllMutex.RUnlock()
+	argsForCall := fake.mkdirAllArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2
+}
+
+func (fake *FakeFilesystemLiveVolume) MkdirAllReturns(result1 error) {
+	fake.mkdirAllMutex.Lock()
+	defer fake.mkdirAllMutex.Unlock()
+	fake.MkdirAllStub = nil
+	fake.mkdirAllReturns = struct {
+		result1 error
+	}{result1}
+}
+
+func (fake *FakeFilesystemLiveVolume) MkdirAllReturnsOnCall(i int, result1 error) {
+	fake.mkdirAllMutex.Lock()
+	defer fake.mkdirAllMutex.Unlock()
+	fake.MkdirAllStub = nil
+	if fake.mkdirAllReturnsOnCall == nil {
+		fake.mkdirAllReturnsOnCall = make(map[int]struct {
+			result1 error
+		})
+	}
+	fake.mkdirAllReturnsOnCall[i] = struct {
+		result1 error
+	}{result1}
+}
+
 func (fake *FakeFilesystemLiveVolume) NewSubvolume(arg1 string) (volume.FilesystemInitVolume, error) {
 	fake.newSubvolumeMutex.Lock()
 	ret, specificReturn := fake.newSubvolumeReturnsOnCall[len(fake.newSubvolumeArgsForCall)]
@@ -507,6 +672,70 @@ func (fake *FakeFilesystemLiveVolume) ParentReturnsOnCall(i int, result1 volume.
 		result2 bool
 		result3 error
 	}{result1, result2, result3}
+}
+
+func (fake *FakeFilesystemLiveVolume) Stat(arg1 string) (os.FileInfo, error) {
+	fake.statMutex.Lock()
+	ret, specificReturn := fake.statReturnsOnCall[len(fake.statArgsForCall)]
+	fake.statArgsForCall = append(fake.statArgsForCall, struct {
+		arg1 string
+	}{arg1})
+	stub := fake.StatStub
+	fakeReturns := fake.statReturns
+	fake.recordInvocation("Stat", []interface{}{arg1})
+	fake.statMutex.Unlock()
+	if stub != nil {
+		return stub(arg1)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *FakeFilesystemLiveVolume) StatCallCount() int {
+	fake.statMutex.RLock()
+	defer fake.statMutex.RUnlock()
+	return len(fake.statArgsForCall)
+}
+
+func (fake *FakeFilesystemLiveVolume) StatCalls(stub func(string) (os.FileInfo, error)) {
+	fake.statMutex.Lock()
+	defer fake.statMutex.Unlock()
+	fake.StatStub = stub
+}
+
+func (fake *FakeFilesystemLiveVolume) StatArgsForCall(i int) string {
+	fake.statMutex.RLock()
+	defer fake.statMutex.RUnlock()
+	argsForCall := fake.statArgsForCall[i]
+	return argsForCall.arg1
+}
+
+func (fake *FakeFilesystemLiveVolume) StatReturns(result1 os.FileInfo, result2 error) {
+	fake.statMutex.Lock()
+	defer fake.statMutex.Unlock()
+	fake.StatStub = nil
+	fake.statReturns = struct {
+		result1 os.FileInfo
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakeFilesystemLiveVolume) StatReturnsOnCall(i int, result1 os.FileInfo, result2 error) {
+	fake.statMutex.Lock()
+	defer fake.statMutex.Unlock()
+	fake.StatStub = nil
+	if fake.statReturnsOnCall == nil {
+		fake.statReturnsOnCall = make(map[int]struct {
+			result1 os.FileInfo
+			result2 error
+		})
+	}
+	fake.statReturnsOnCall[i] = struct {
+		result1 os.FileInfo
+		result2 error
+	}{result1, result2}
 }
 
 func (fake *FakeFilesystemLiveVolume) StorePrivileged(arg1 bool) error {
