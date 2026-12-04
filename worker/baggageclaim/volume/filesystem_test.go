@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 
 	"code.cloudfoundry.org/lager/v3"
 	"code.cloudfoundry.org/lager/v3/lagertest"
@@ -112,6 +114,177 @@ var _ = Describe("Filesystem", func() {
 			Expect(lVol).To(BeNil())
 			Expect(initPath).To(BeADirectory())
 			Expect(filepath.Join(parentDir, "live", "some-volume")).NotTo(BeAnExistingFile())
+		})
+	})
+
+	Describe("FilePath", func() {
+		var liveVolume FilesystemLiveVolume
+
+		BeforeEach(func() {
+			initVolume, err := fs.NewVolume("some-volume")
+			Expect(err).NotTo(HaveOccurred())
+			liveVolume, err = initVolume.Initialize()
+			Expect(err).NotTo(HaveOccurred())
+
+			nestedDir := filepath.Join(liveVolume.DataPath(), "nested")
+			Expect(os.MkdirAll(nestedDir, 0755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(nestedDir, "file"), nil, 0644)).To(Succeed())
+			outsideFile := filepath.Join(filepath.Dir(liveVolume.DataPath()), "outside")
+			Expect(os.WriteFile(outsideFile, nil, 0644)).To(Succeed())
+		})
+
+		DescribeTable("returns the canonical absolute path",
+			func(name string) {
+				expected, err := filepath.EvalSymlinks(filepath.Join(liveVolume.DataPath(), name))
+				Expect(err).NotTo(HaveOccurred())
+				actual, err := liveVolume.FilePath(name)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(Equal(expected))
+			},
+			Entry("for a file", filepath.Join("nested", "file")),
+			Entry("for a directory", "nested"),
+			Entry("for the volume root", "."),
+		)
+
+		It("returns a not-exist error for a missing file", func() {
+			path, err := liveVolume.FilePath("missing")
+			Expect(err).To(MatchError(os.ErrNotExist))
+			Expect(path).To(BeEmpty())
+		})
+
+		DescribeTable("rejects paths outside the volume",
+			func(absolute bool) {
+				name := ".." + string(os.PathSeparator) + "outside"
+				if absolute {
+					name = filepath.Join(filepath.Dir(liveVolume.DataPath()), "outside")
+				}
+				path, err := liveVolume.FilePath(name)
+				Expect(err).To(HaveOccurred())
+				Expect(path).To(BeEmpty())
+			},
+			Entry("a parent-relative path", false),
+			Entry("an absolute path", true),
+		)
+
+		DescribeTable("resolves symlinks within the volume boundary",
+			func(target string, inside bool) {
+				err := os.Symlink(target, filepath.Join(liveVolume.DataPath(), "link"))
+				const windowsPrivilegeNotHeld = syscall.Errno(1314)
+				if runtime.GOOS == "windows" && errors.Is(err, windowsPrivilegeNotHeld) {
+					Skip("creating symlinks requires an additional Windows privilege")
+				}
+				Expect(err).NotTo(HaveOccurred())
+
+				path, err := liveVolume.FilePath("link")
+				if inside {
+					Expect(err).NotTo(HaveOccurred())
+					expected, err := filepath.EvalSymlinks(filepath.Join(liveVolume.DataPath(), target))
+					Expect(err).NotTo(HaveOccurred())
+					Expect(path).To(Equal(expected))
+				} else {
+					Expect(err).To(HaveOccurred())
+					Expect(path).To(BeEmpty())
+				}
+			},
+			Entry("follows a relative symlink to a file inside the volume", filepath.Join("nested", "file"), true),
+			Entry("rejects a relative symlink to a file outside the volume", filepath.Join("..", "outside"), false),
+		)
+
+		DescribeTable("resolves stream-out paths",
+			func(target, expected string) {
+				err := os.Symlink(target, filepath.Join(liveVolume.DataPath(), "link"))
+				if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+					Skip("creating symlinks requires an additional Windows privilege")
+				}
+				Expect(err).NotTo(HaveOccurred())
+
+				path, err := liveVolume.StreamOutPath("link")
+				if expected == "" {
+					Expect(err).To(HaveOccurred())
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				root, err := filepath.EvalSymlinks(liveVolume.DataPath())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(path).To(Equal(filepath.Join(root, expected)))
+			},
+			Entry("preserves a symlink to a file", filepath.Join("nested", "file"), "link"),
+			Entry("resolves a symlink to a directory", "nested", "nested"),
+			Entry("rejects a symlink beyond the volume", filepath.Join("..", "outside"), ""),
+			Entry("rejects a dangling symlink", "missing", ""),
+		)
+	})
+
+	Context("with a live volume", func() {
+		var liveVolume FilesystemLiveVolume
+
+		BeforeEach(func() {
+			initVolume, err := fs.NewVolume("some-volume")
+			Expect(err).NotTo(HaveOccurred())
+			liveVolume, err = initVolume.Initialize()
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		Describe("MkdirAll", func() {
+			It("creates nested directories and succeeds when they already exist", func() {
+				Expect(os.Mkdir(liveVolume.DataPath(), 0755)).To(Succeed())
+				name := filepath.Join("nested", "directory")
+
+				Expect(liveVolume.MkdirAll(name, 0755)).To(Succeed())
+				Expect(filepath.Join(liveVolume.DataPath(), name)).To(BeADirectory())
+				Expect(liveVolume.MkdirAll(name, 0755)).To(Succeed())
+			})
+
+			It("rejects a path outside the volume without creating it", func() {
+				Expect(os.Mkdir(liveVolume.DataPath(), 0755)).To(Succeed())
+				outside := filepath.Join(filepath.Dir(liveVolume.DataPath()), "outside")
+
+				Expect(liveVolume.MkdirAll(filepath.Join("..", "outside"), 0755)).To(HaveOccurred())
+				Expect(outside).NotTo(BeAnExistingFile())
+			})
+
+			It("returns a not-exist error when the volume data directory is missing", func() {
+				Expect(liveVolume.MkdirAll("nested", 0755)).To(MatchError(os.ErrNotExist))
+			})
+		})
+
+		Describe("Stat", func() {
+			It("returns metadata for a file inside the volume", func() {
+				nestedDir := filepath.Join(liveVolume.DataPath(), "nested")
+				Expect(os.MkdirAll(nestedDir, 0755)).To(Succeed())
+				content := []byte("volume data")
+				Expect(os.WriteFile(filepath.Join(nestedDir, "file"), content, 0644)).To(Succeed())
+
+				info, err := liveVolume.Stat(filepath.Join("nested", "file"))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(info.Name()).To(Equal("file"))
+				Expect(info.Mode().IsRegular()).To(BeTrue())
+				Expect(info.Size()).To(Equal(int64(len(content))))
+			})
+
+			It("returns a not-exist error for a missing file", func() {
+				Expect(os.Mkdir(liveVolume.DataPath(), 0755)).To(Succeed())
+
+				info, err := liveVolume.Stat("missing")
+				Expect(err).To(MatchError(os.ErrNotExist))
+				Expect(info).To(BeNil())
+			})
+
+			It("rejects a path to an existing file outside the volume", func() {
+				Expect(os.Mkdir(liveVolume.DataPath(), 0755)).To(Succeed())
+				outside := filepath.Join(filepath.Dir(liveVolume.DataPath()), "outside")
+				Expect(os.WriteFile(outside, nil, 0644)).To(Succeed())
+
+				info, err := liveVolume.Stat(filepath.Join("..", "outside"))
+				Expect(err).To(HaveOccurred())
+				Expect(info).To(BeNil())
+			})
+
+			It("returns a not-exist error when the volume data directory is missing", func() {
+				info, err := liveVolume.Stat(".")
+				Expect(err).To(MatchError(os.ErrNotExist))
+				Expect(info).To(BeNil())
+			})
 		})
 	})
 
