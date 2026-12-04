@@ -45,7 +45,7 @@ func (streamer *tarZstdStreamer) In(tzstInput io.Reader, dest string, privileged
 }
 
 func (streamer *tarZstdStreamer) Out(tzstOutput io.Writer, src string, privileged bool) error {
-	fileInfo, err := os.Stat(src)
+	fileInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func (streamer *tarZstdStreamer) Out(tzstOutput io.Writer, src string, privilege
 		tarCommandDir = filepath.Dir(src)
 	}
 
-	tarCommand, dirFd, err := tarCmd(streamer.namespacer, privileged, tarCommandDir, "-cf", "-", tarCommandPath)
+	tarCommand, dirFd, err := tarCmd(streamer.namespacer, privileged, tarCommandDir, "-cf", "-", "--", tarCommandPath)
 	if err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func (streamer *tarGzipStreamer) In(tgzStream io.Reader, dest string, privileged
 }
 
 func (streamer *tarGzipStreamer) Out(w io.Writer, src string, privileged bool) error {
-	fileInfo, err := os.Stat(src)
+	fileInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (streamer *tarGzipStreamer) Out(w io.Writer, src string, privileged bool) e
 	if streamer.skipGzip {
 		tarOptions = "-c"
 	}
-	tarCommand, dirFd, err := tarCmd(streamer.namespacer, privileged, tarCommandDir, tarOptions, tarCommandPath)
+	tarCommand, dirFd, err := tarCmd(streamer.namespacer, privileged, tarCommandDir, tarOptions, "--", tarCommandPath)
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func (streamer *tarS2Streamer) In(ts2Input io.Reader, dest string, privileged bo
 }
 
 func (streamer *tarS2Streamer) Out(ts2Output io.Writer, src string, privileged bool) error {
-	fileInfo, err := os.Stat(src)
+	fileInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,7 @@ func (streamer *tarS2Streamer) Out(ts2Output io.Writer, src string, privileged b
 		tarCommandDir = filepath.Dir(src)
 	}
 
-	tarCommand, dirFd, err := tarCmd(streamer.namespacer, privileged, tarCommandDir, "-cf", "-", tarCommandPath)
+	tarCommand, dirFd, err := tarCmd(streamer.namespacer, privileged, tarCommandDir, "-cf", "-", "--", tarCommandPath)
 	if err != nil {
 		return err
 	}

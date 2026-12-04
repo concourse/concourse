@@ -28,7 +28,7 @@ func (streamer *tarGzipStreamer) In(stream io.Reader, dest string, privileged bo
 }
 
 func (streamer *tarGzipStreamer) Out(w io.Writer, src string, privileged bool) error {
-	fileInfo, err := os.Stat(src)
+	fileInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func (streamer *tarZstdStreamer) In(stream io.Reader, dest string, privileged bo
 }
 
 func (streamer *tarZstdStreamer) Out(w io.Writer, src string, privileged bool) error {
-	fileInfo, err := os.Stat(src)
+	fileInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func (streamer *tarS2Streamer) In(stream io.Reader, dest string, privileged bool
 }
 
 func (streamer *tarS2Streamer) Out(w io.Writer, src string, privileged bool) error {
-	fileInfo, err := os.Stat(src)
+	fileInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
 	}
