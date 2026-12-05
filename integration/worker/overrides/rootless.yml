@@ -1,0 +1,11 @@
+services:
+  worker:
+    entrypoint:
+      - dumb-init
+      - sh
+      - -c
+      - 'mkdir -p /dev/net && { [ -c /dev/net/tun ] || mknod -m 0666 /dev/net/tun c 10 200; } && exec concourse "$@"'
+      - --
+    command: worker
+    environment:
+      CONCOURSE_CONTAINERD_PRIVILEGED_MODE: rootless
