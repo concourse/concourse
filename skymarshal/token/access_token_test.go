@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	"github.com/concourse/concourse/v8/atc/atcfakes"
@@ -178,6 +179,45 @@ var _ = Describe("Access Tokens", func() {
 				Expect(rec.Body.String()).To(Equal(t.expectBody))
 			})
 		}
+
+		DescribeTable("restricting fly grants",
+			func(basicID, secret, form, query, wantError string) {
+				called := false
+				baseHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+				handler := token.StoreAccessToken(dummyLogger, baseHandler, generator, claimsParser, accessTokenFactory, userFactory, displayUserIdGenerator)
+				r := httptest.NewRequest(http.MethodPost, "/sky/issuer/token"+query, strings.NewReader(form))
+				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				if basicID != "" {
+					r.SetBasicAuth(basicID, secret)
+				}
+
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, r)
+
+				if wantError == "" {
+					Expect(called).To(BeTrue())
+					Expect(rec.Code).To(Equal(http.StatusUnauthorized))
+					return
+				}
+				Expect(called).To(BeFalse())
+				Expect(rec.Code).To(Equal(http.StatusBadRequest))
+				Expect(rec.Header().Get("Content-Type")).To(Equal("application/json"))
+				Expect(rec.Body.String()).To(MatchJSON(`{"error":"` + wantError + `"}`))
+			},
+			Entry("allows password with Basic auth", "fly", "Zmx5", "grant_type=password", "", ""),
+			Entry("allows password with form auth", "", "", "client_id=fly&grant_type=password", "", ""),
+			Entry("blocks refresh with a wrong secret", "fly", "wrong", "grant_type=refresh_token", "", "unauthorized_client"),
+			Entry("blocks token exchange without a secret", "", "", "client_id=fly&grant_type=urn:ietf:params:oauth:grant-type:token-exchange", "", "unauthorized_client"),
+			Entry("blocks a missing grant", "", "", "client_id=fly", "", "unauthorized_client"),
+			Entry("decodes the Basic username and gives it precedence", "%66ly", "", "client_id=other&grant_type=refresh_token", "", "unauthorized_client"),
+			Entry("honors another Basic client over the form client", "other", "", "client_id=fly&grant_type=refresh_token", "", ""),
+			Entry("ignores a query grant", "fly", "", "grant_type=refresh_token", "?grant_type=password", "unauthorized_client"),
+			Entry("allows another form client", "", "", "client_id=other&grant_type=refresh_token", "", ""),
+			Entry("rejects a malformed form", "fly", "", "grant_type=%", "", "invalid_request"),
+		)
 
 		Describe("choosing the token to parse claims from", func() {
 			var serveTokenResponse = func(body string) {
