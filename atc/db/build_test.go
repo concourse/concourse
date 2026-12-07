@@ -1584,7 +1584,6 @@ var _ = Describe("Build", func() {
 
 	Describe("Preparation of an automatically triggered build", func() {
 		for _, alwaysCheck := range []bool{false, true} {
-			alwaysCheck := alwaysCheck
 
 			Context(fmt.Sprintf("when always_check_inputs is %t", alwaysCheck), func() {
 				var autoBuild db.Build
@@ -1596,7 +1595,7 @@ var _ = Describe("Build", func() {
 								{
 									Name:   "some-resource",
 									Type:   dbtest.BaseResourceType,
-									Source: atc.Source{"source-config": "some-value"},
+									Source: atc.Source{"some-config": "some-value"},
 								},
 							},
 							Jobs: atc.JobConfigs{
@@ -1606,9 +1605,8 @@ var _ = Describe("Build", func() {
 									PlanSequence: []atc.Step{
 										{
 											Config: &atc.GetStep{
-												Name:     "some-input",
-												Resource: "some-resource",
-												Trigger:  true,
+												Name:    "some-resource",
+												Trigger: true,
 											},
 										},
 									},
@@ -1618,7 +1616,7 @@ var _ = Describe("Build", func() {
 						builder.WithResourceVersions("some-resource", time.Minute, atc.Version{"version": "some-version"}),
 						builder.WithNextInputMapping("some-job", dbtest.JobInputs{
 							{
-								Name:    "some-input",
+								Name:    "some-resource",
 								Version: atc.Version{"version": "some-version"},
 							},
 						}),
@@ -1641,15 +1639,15 @@ var _ = Describe("Build", func() {
 
 					if alwaysCheck {
 						Expect(buildPrep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
-							"some-input": db.BuildPreparationStatusBlocking,
+							"some-resource": db.BuildPreparationStatusBlocking,
 						}))
 						Expect(buildPrep.InputsSatisfied).To(Equal(db.BuildPreparationStatusBlocking))
 						Expect(buildPrep.MissingInputReasons).To(Equal(db.MissingInputReasons{
-							"some-input": db.NoResourceCheckFinished,
+							"some-resource": db.NoResourceCheckFinished,
 						}))
 					} else {
 						Expect(buildPrep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
-							"some-input": db.BuildPreparationStatusNotBlocking,
+							"some-resource": db.BuildPreparationStatusNotBlocking,
 						}))
 						Expect(buildPrep.InputsSatisfied).To(Equal(db.BuildPreparationStatusNotBlocking))
 						Expect(buildPrep.MissingInputReasons).To(BeEmpty())
