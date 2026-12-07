@@ -13,6 +13,7 @@ jobs:
   - get: mock
   - load_var: dynamic
     file: mock/data.yml
+    reveal: true
   - across:
     - var: static
       values: [static1, static2]
