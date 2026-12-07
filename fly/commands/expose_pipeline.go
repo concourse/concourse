@@ -10,8 +10,9 @@ import (
 )
 
 type ExposePipelineCommand struct {
-	Pipeline flaghelpers.PipelineFlag `short:"p" long:"pipeline" required:"true" description:"Pipeline to expose"`
-	Team     flaghelpers.TeamFlag     `long:"team" description:"Name of the team to which the pipeline belongs, if different from the target default"`
+	Pipeline     flaghelpers.PipelineFlag           `short:"p" long:"pipeline" required:"true" description:"Pipeline to expose"`
+	InstanceVars []flaghelpers.YAMLVariablePairFlag `short:"i" long:"instance-var" unquote:"false" value-name:"[NAME=YAML]" description:"Specify a YAML value for an instance variable (can be specified multiple times)"`
+	Team         flaghelpers.TeamFlag               `long:"team" description:"Name of the team to which the pipeline belongs, if different from the target default"`
 }
 
 func (command *ExposePipelineCommand) Validate() error {
@@ -22,6 +23,11 @@ func (command *ExposePipelineCommand) Validate() error {
 func (command *ExposePipelineCommand) Execute(args []string) error {
 	err := command.Validate()
 	if err != nil {
+		return err
+	}
+
+	pipelineRef := command.Pipeline.Ref()
+	if err := flaghelpers.ApplyInstanceVars(&pipelineRef, command.InstanceVars); err != nil {
 		return err
 	}
 
@@ -41,7 +47,6 @@ func (command *ExposePipelineCommand) Execute(args []string) error {
 		return err
 	}
 
-	pipelineRef := command.Pipeline.Ref()
 	found, err := team.ExposePipeline(pipelineRef)
 	if err != nil {
 		return err
