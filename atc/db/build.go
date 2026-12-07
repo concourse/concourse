@@ -1144,22 +1144,19 @@ func (b *build) Preparation() (BuildPreparation, bool, error) {
 
 		if found {
 			if buildInput.ResolveError == "" {
-				if b.IsManuallyTriggered() || config.AlwaysCheckInputs {
-					resource, _, err := pipeline.ResourceByID(buildInput.ResourceID)
+				inputs[buildInput.Name] = BuildPreparationStatusNotBlocking
+				manual := b.IsManuallyTriggered()
+				if manual || (config.AlwaysCheckInputs && len(configInput.Passed) == 0) {
+					resource, resourceFound, err := pipeline.ResourceByID(buildInput.ResourceID)
 					if err != nil {
 						return BuildPreparation{}, false, err
 					}
 
-					// input is blocking if its last check time is before build create time
-					if b.isNewerThanLastCheckOf(resource) {
+					if resourceFound && (manual || resource.CurrentPinnedVersion() == nil) && b.isNewerThanLastCheckOf(resource) {
 						inputs[buildInput.Name] = BuildPreparationStatusBlocking
 						missingInputReasons.RegisterNoResourceCheckFinished(buildInput.Name)
 						inputsSatisfiedStatus = BuildPreparationStatusBlocking
-					} else {
-						inputs[buildInput.Name] = BuildPreparationStatusNotBlocking
 					}
-				} else {
-					inputs[buildInput.Name] = BuildPreparationStatusNotBlocking
 				}
 			} else {
 				inputs[configInput.Name] = BuildPreparationStatusBlocking
