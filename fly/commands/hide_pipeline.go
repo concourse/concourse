@@ -10,8 +10,9 @@ import (
 )
 
 type HidePipelineCommand struct {
-	Pipeline flaghelpers.PipelineFlag `short:"p"   long:"pipeline" required:"true" description:"Pipeline to hide"`
-	Team     flaghelpers.TeamFlag     `long:"team"                                 description:"Name of the team to which the pipeline belongs, if different from the target default"`
+	Pipeline     flaghelpers.PipelineFlag           `short:"p"   long:"pipeline" required:"true" description:"Pipeline to hide"`
+	InstanceVars []flaghelpers.YAMLVariablePairFlag `short:"i" long:"instance-var" unquote:"false" value-name:"[NAME=YAML]" description:"Specify a YAML value for an instance variable (can be specified multiple times)"`
+	Team         flaghelpers.TeamFlag               `long:"team"                                 description:"Name of the team to which the pipeline belongs, if different from the target default"`
 }
 
 func (command *HidePipelineCommand) Validate() error {
@@ -22,6 +23,11 @@ func (command *HidePipelineCommand) Validate() error {
 func (command *HidePipelineCommand) Execute(args []string) error {
 	err := command.Validate()
 	if err != nil {
+		return err
+	}
+
+	pipelineRef := command.Pipeline.Ref()
+	if err := flaghelpers.ApplyInstanceVars(&pipelineRef, command.InstanceVars); err != nil {
 		return err
 	}
 
@@ -41,7 +47,6 @@ func (command *HidePipelineCommand) Execute(args []string) error {
 		return err
 	}
 
-	pipelineRef := command.Pipeline.Ref()
 	found, err := team.HidePipeline(pipelineRef)
 	if err != nil {
 		return err
