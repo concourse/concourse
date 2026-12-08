@@ -1654,6 +1654,224 @@ var _ = Describe("Build", func() {
 		})
 	})
 
+	Describe("Preparation of an automatically triggered build", func() {
+		for _, alwaysCheck := range []bool{false, true} {
+
+			Context(fmt.Sprintf("when always_check_inputs is %t", alwaysCheck), func() {
+				var autoBuild db.Build
+
+				BeforeEach(func() {
+					scenario := dbtest.Setup(
+						builder.WithPipeline(atc.Config{
+							Resources: atc.ResourceConfigs{
+								{
+									Name:   "some-resource",
+									Type:   dbtest.BaseResourceType,
+									Source: atc.Source{"some-config": "some-value"},
+								},
+							},
+							Jobs: atc.JobConfigs{
+								{
+									Name:              "some-job",
+									AlwaysCheckInputs: alwaysCheck,
+									PlanSequence: []atc.Step{
+										{
+											Config: &atc.GetStep{
+												Name:    "some-resource",
+												Trigger: true,
+											},
+										},
+									},
+								},
+							},
+						}),
+						builder.WithResourceVersions("some-resource", time.Minute, atc.Version{"version": "some-version"}),
+						builder.WithNextInputMapping("some-job", dbtest.JobInputs{
+							{
+								Name:    "some-resource",
+								Version: atc.Version{"version": "some-version"},
+							},
+						}),
+					)
+
+					job := scenario.Job("some-job")
+					Expect(job.EnsurePendingBuildExists(context.TODO())).To(Succeed())
+
+					pending, err := job.GetPendingBuilds()
+					Expect(err).NotTo(HaveOccurred())
+					Expect(pending).To(HaveLen(1))
+					autoBuild = pending[0]
+					Expect(autoBuild.IsManuallyTriggered()).To(BeFalse())
+				})
+
+				It("blocks on the unchecked input only when the option is set", func() {
+					buildPrep, found, err := autoBuild.Preparation()
+					Expect(err).NotTo(HaveOccurred())
+					Expect(found).To(BeTrue())
+
+					if alwaysCheck {
+						Expect(buildPrep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
+							"some-resource": db.BuildPreparationStatusBlocking,
+						}))
+						Expect(buildPrep.InputsSatisfied).To(Equal(db.BuildPreparationStatusBlocking))
+						Expect(buildPrep.MissingInputReasons).To(Equal(db.MissingInputReasons{
+							"some-resource": db.NoResourceCheckFinished,
+						}))
+					} else {
+						Expect(buildPrep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
+							"some-resource": db.BuildPreparationStatusNotBlocking,
+						}))
+						Expect(buildPrep.InputsSatisfied).To(Equal(db.BuildPreparationStatusNotBlocking))
+						Expect(buildPrep.MissingInputReasons).To(BeEmpty())
+					}
+				})
+			})
+		}
+	})
+
+	Describe("Preparation of an automatic build with always_check_inputs and an exempt input", func() {
+		const resourceName = "some-resource"
+		const otherResourceName = "other-resource"
+		var (
+			version     atc.Version
+			config      atc.Config
+			mapping     dbtest.JobInputs
+			pinViaAPI   bool
+			mixedInputs bool
+			prep        db.BuildPreparation
+		)
+
+		BeforeEach(func() {
+			version = atc.Version{"version": "some-version"}
+			config = atc.Config{
+				Resources: atc.ResourceConfigs{{
+					Name:   resourceName,
+					Type:   dbtest.BaseResourceType,
+					Source: atc.Source{"some-config": "some-value"},
+				}},
+				Jobs: atc.JobConfigs{{
+					Name:              "some-job",
+					AlwaysCheckInputs: true,
+					PlanSequence: []atc.Step{
+						{
+							Config: &atc.GetStep{
+								Name: resourceName, Trigger: true,
+							},
+						},
+					},
+				}},
+			}
+			mapping = dbtest.JobInputs{{Name: resourceName, Version: version}}
+			pinViaAPI = false
+			mixedInputs = false
+		})
+
+		JustBeforeEach(func() {
+			scenario := dbtest.Setup(
+				builder.WithPipeline(config),
+				builder.WithResourceVersions(resourceName, time.Minute, version),
+			)
+
+			if mixedInputs {
+				scenario.Run(builder.WithResourceVersions(otherResourceName, time.Minute, version))
+			}
+
+			if pinViaAPI {
+				pinned, err := scenario.Resource(resourceName).PinVersion(scenario.ResourceVersion(resourceName, version).ID())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(pinned).To(BeTrue())
+			}
+
+			scenario.Run(builder.WithNextInputMapping("some-job", mapping))
+			job := scenario.Job("some-job")
+			Expect(job.EnsurePendingBuildExists(context.TODO())).To(Succeed())
+			pending, err := job.GetPendingBuilds()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pending).To(HaveLen(1))
+			Expect(pending[0].IsManuallyTriggered()).To(BeFalse())
+
+			var found bool
+			prep, found, err = pending[0].Preparation()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeTrue())
+		})
+
+		Context("when the input has a passed constraint", func() {
+			BeforeEach(func() {
+				config.Jobs[0].PlanSequence[0].Config.(*atc.GetStep).Passed = []string{"upstream"}
+				config.Jobs = append(config.Jobs, atc.JobConfig{
+					Name:         "upstream",
+					PlanSequence: []atc.Step{{Config: &atc.GetStep{Name: resourceName}}},
+				})
+			})
+
+			It("does not block on the input", func() {
+				Expect(prep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
+					resourceName: db.BuildPreparationStatusNotBlocking,
+				}))
+				Expect(prep.MissingInputReasons).To(BeEmpty())
+				Expect(prep.InputsSatisfied).To(Equal(db.BuildPreparationStatusNotBlocking))
+			})
+		})
+
+		Context("when the resource has a configured pin", func() {
+			BeforeEach(func() {
+				config.Resources[0].Version = version
+			})
+
+			It("does not block on the input", func() {
+				Expect(prep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
+					resourceName: db.BuildPreparationStatusNotBlocking,
+				}))
+				Expect(prep.MissingInputReasons).To(BeEmpty())
+				Expect(prep.InputsSatisfied).To(Equal(db.BuildPreparationStatusNotBlocking))
+			})
+
+			Context("when another input still needs a check", func() {
+				BeforeEach(func() {
+					mixedInputs = true
+					config.Resources = append(config.Resources, atc.ResourceConfig{
+						Name:   otherResourceName,
+						Type:   dbtest.BaseResourceType,
+						Source: atc.Source{"some-config": "other-value"},
+					})
+					config.Jobs[0].PlanSequence = append(config.Jobs[0].PlanSequence, atc.Step{
+						Config: &atc.GetStep{
+							Name:    otherResourceName,
+							Trigger: true,
+						},
+					})
+					mapping = append(mapping, dbtest.JobInput{Name: otherResourceName, Version: version})
+				})
+
+				It("blocks only on the input that needs a check", func() {
+					Expect(prep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
+						resourceName:      db.BuildPreparationStatusNotBlocking,
+						otherResourceName: db.BuildPreparationStatusBlocking,
+					}))
+					Expect(prep.MissingInputReasons).To(Equal(db.MissingInputReasons{
+						otherResourceName: db.NoResourceCheckFinished,
+					}))
+					Expect(prep.InputsSatisfied).To(Equal(db.BuildPreparationStatusBlocking))
+				})
+			})
+		})
+
+		Context("when the resource has an API pin", func() {
+			BeforeEach(func() {
+				pinViaAPI = true
+			})
+
+			It("does not block on the input", func() {
+				Expect(prep.Inputs).To(Equal(map[string]db.BuildPreparationStatus{
+					resourceName: db.BuildPreparationStatusNotBlocking,
+				}))
+				Expect(prep.MissingInputReasons).To(BeEmpty())
+				Expect(prep.InputsSatisfied).To(Equal(db.BuildPreparationStatusNotBlocking))
+			})
+		})
+	})
+
 	Describe("Preparation", func() {
 		var (
 			scenario *dbtest.Scenario
