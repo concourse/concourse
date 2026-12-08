@@ -19,6 +19,7 @@ import (
 	"github.com/concourse/concourse/v8/atc/runtime"
 	"github.com/concourse/concourse/v8/atc/runtime/runtimetest"
 	"github.com/concourse/concourse/v8/tracing"
+	"github.com/concourse/concourse/v8/vars"
 )
 
 const plainString = "  pv  \n\n"
@@ -52,6 +53,7 @@ var _ = Describe("LoadVarStep", func() {
 		loadVarPlan        *atc.LoadVarPlan
 		artifactRepository *build.Repository
 		state              *execfakes.FakeRunState
+		actualState        exec.RunState
 
 		spStep  exec.Step
 		stepOk  bool
@@ -422,6 +424,45 @@ var _ = Describe("LoadVarStep", func() {
 
 			It("local var should not be redacted", func() {
 				expectLocalVarAdded("some-var", strings.TrimSpace(plainString), false)
+			})
+		})
+
+		Context("when loaded JSON contains a number", func() {
+			Context("when reveal is false", func() {
+				BeforeEach(func() {
+					loadVarPlan = &atc.LoadVarPlan{Name: "some-var", File: "some-resource/a.json", Format: "json", Reveal: false}
+					fakeStreamer.StreamFileReturns(gbytes.BufferWithBytes([]byte(`{"n":998877665544}`)), nil)
+					actualState = exec.NewRunState(nil, nil)
+					state.AddLocalVarStub = func(name string, value any, redact bool) { actualState.AddLocalVar(name, value, redact) }
+				})
+
+				It("tracks number forms", func() {
+					got := vars.TrackedVarsMap{}
+					actualState.IterateInterpolatedCreds(got)
+					Expect(got["some-var.n"]).To(Equal("998877665544"))
+				})
+			})
+
+			Context("when reveal is true", func() {
+				BeforeEach(func() {
+					loadVarPlan = &atc.LoadVarPlan{Name: "some-var", File: "some-resource/a.json", Format: "json", Reveal: true}
+					fakeStreamer.StreamFileReturns(gbytes.BufferWithBytes([]byte(`{"n":998877665544}`)), nil)
+					actualState = exec.NewRunState(nil, nil)
+					state.AddLocalVarStub = func(name string, value any, redact bool) { actualState.AddLocalVar(name, value, redact) }
+				})
+
+				It("does not track number forms", func() {
+					Expect(stepErr).ToNot(HaveOccurred())
+					Expect(stepOk).To(BeTrue())
+					loaded, found, err := actualState.Get(vars.Reference{Source: ".", Path: "some-var"})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(found).To(BeTrue())
+					Expect(loaded).To(Equal(map[string]any{"n": json.Number("998877665544")}))
+
+					got := vars.TrackedVarsMap{}
+					actualState.IterateInterpolatedCreds(got)
+					Expect(got).To(BeEmpty())
+				})
 			})
 		})
 	})

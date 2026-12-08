@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"sort"
 	"strings"
 	"time"
 
@@ -414,15 +415,61 @@ func (delegate *buildStepDelegate) buildOutputFilter(str string) string {
 func (delegate *buildStepDelegate) redactImageSource(source atc.Source) (atc.Source, error) {
 	b, err := json.Marshal(&source)
 	if err != nil {
-		return source, err
+		return nil, err
 	}
-	s := delegate.buildOutputFilter(string(b))
-	newSource := atc.Source{}
-	err = json.Unmarshal([]byte(s), &newSource)
+	decoder := json.NewDecoder(strings.NewReader(string(b)))
+	decoder.UseNumber()
+	var tree any
+	err = decoder.Decode(&tree)
 	if err != nil {
-		return source, err
+		return nil, err
 	}
-	return newSource, nil
+
+	redactString := func(value string) string {
+		redacted := delegate.buildOutputFilter(value)
+		encoded, _ := json.Marshal(redacted)
+		if delegate.buildOutputFilter(string(encoded)) != string(encoded) {
+			return "((redacted))"
+		}
+		return redacted
+	}
+	var redact func(any) any
+	redact = func(value any) any {
+		switch value := value.(type) {
+		case map[string]any:
+			keys := make([]string, 0, len(value))
+			for key := range value {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			redacted := make(map[string]any, len(value))
+			for _, key := range keys {
+				redacted[redactString(key)] = redact(value[key])
+			}
+			return redacted
+		case []any:
+			redacted := make([]any, len(value))
+			for i, element := range value {
+				redacted[i] = redact(element)
+			}
+			return redacted
+		case string:
+			return redactString(value)
+		case json.Number, bool, nil:
+			encoded, _ := json.Marshal(value)
+			if delegate.buildOutputFilter(string(encoded)) != string(encoded) {
+				return "((redacted))"
+			}
+			return value
+		default:
+			return value
+		}
+	}
+
+	if tree == nil {
+		return nil, nil
+	}
+	return atc.Source(redact(tree).(map[string]any)), nil
 }
 
 func (delegate *buildStepDelegate) ContainerOwner(planId atc.PlanID) db.ContainerOwner {
