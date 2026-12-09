@@ -2,10 +2,12 @@ package flag
 
 import (
 	"crypto/rsa"
+	"crypto/x509"
 	"fmt"
 	"os"
+	"strings"
 
-	jwt "github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/ssh"
 )
 
 type PrivateKey struct {
@@ -13,14 +15,24 @@ type PrivateKey struct {
 }
 
 func (f *PrivateKey) UnmarshalFlag(path string) error {
-	rsaKeyBlob, err := os.ReadFile(path)
+	keyBlob, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("failed to read private key file (%s): %s", path, err)
 	}
 
-	key, err := jwt.ParseRSAPrivateKeyFromPEM(rsaKeyBlob)
+	var key any
+	key, err = ssh.ParseRawPrivateKey(keyBlob)
 	if err != nil {
-		return err
+		// fallback support for the incorrectly formatted RSA keys we used to
+		// generate prior to v8.4.0
+		if strings.Contains(err.Error(), "use ParsePKCS1PrivateKey") {
+			key, err = x509.ParsePKCS1PrivateKey(keyBlob)
+			if err != nil {
+				return err
+			}
+		} else {
+			return err
+		}
 	}
 
 	f.PrivateKey = key
