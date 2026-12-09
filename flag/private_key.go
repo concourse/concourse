@@ -3,11 +3,11 @@ package flag
 import (
 	"crypto/mldsa"
 	"crypto/rsa"
-	"crypto/x509"
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -29,7 +29,7 @@ func (pk *PrivateKey) UnmarshalFlag(path string) error {
 		// fallback support for the incorrectly formatted RSA keys we used to
 		// generate prior to v8.4.0
 		if strings.Contains(err.Error(), "use ParsePKCS1PrivateKey") {
-			key, err = x509.ParsePKCS1PrivateKey(keyBlob)
+			key, err = jwt.ParseRSAPrivateKeyFromPEM(keyBlob)
 			if err != nil {
 				return err
 			}
