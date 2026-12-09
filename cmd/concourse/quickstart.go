@@ -1,8 +1,7 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
+	"crypto/mldsa"
 	"fmt"
 	"os"
 
@@ -44,7 +43,7 @@ func checkNilKeys(key *flag.PrivateKey) bool {
 	if key == nil {
 		return true
 	}
-	if key.PrivateKey == nil {
+	if key.Key() == nil {
 		return true
 	}
 	return false
@@ -52,7 +51,7 @@ func checkNilKeys(key *flag.PrivateKey) bool {
 
 func (cmd *QuickstartCommand) Runner(args []string) (ifrit.Runner, error) {
 	if checkNilKeys(cmd.WebCommand.TSACommand.HostKey) {
-		tsaHostKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		tsaHostKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate tsa host key: %s", err)
 		}
@@ -62,13 +61,13 @@ func (cmd *QuickstartCommand) Runner(args []string) (ifrit.Runner, error) {
 			return nil, fmt.Errorf("failed to create worker authorized key: %s", err)
 		}
 
-		cmd.WebCommand.TSACommand.HostKey = &flag.PrivateKey{PrivateKey: tsaHostKey}
+		cmd.WebCommand.TSACommand.HostKey = &flag.PrivateKey{MLDSA: tsaHostKey}
 		cmd.WorkerCommand.TSA.PublicKey.Keys =
 			append(cmd.WorkerCommand.TSA.PublicKey.Keys, tsaHostPublicKey)
 	}
 
 	if checkNilKeys(cmd.WorkerCommand.TSA.WorkerPrivateKey) {
-		workerKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		workerKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate worker key: %s", err)
 		}
@@ -78,7 +77,7 @@ func (cmd *QuickstartCommand) Runner(args []string) (ifrit.Runner, error) {
 			return nil, fmt.Errorf("failed to create worker authorized key: %s", err)
 		}
 
-		cmd.WorkerCommand.TSA.WorkerPrivateKey = &flag.PrivateKey{PrivateKey: workerKey}
+		cmd.WorkerCommand.TSA.WorkerPrivateKey = &flag.PrivateKey{MLDSA: workerKey}
 		cmd.WebCommand.TSACommand.AuthorizedKeys.Keys =
 			append(cmd.WebCommand.TSACommand.AuthorizedKeys.Keys, workerPublicKey)
 	}

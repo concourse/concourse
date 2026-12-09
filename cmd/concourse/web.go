@@ -85,17 +85,19 @@ func (cmd *WebCommand) Runner(args []string) (ifrit.Runner, error) {
 }
 
 func (cmd *WebCommand) populateSharedFlags() error {
+	// TODO: when Dex supports ML-DSA we can swap this to Key() instead
+	// https://github.com/dexidp/dex/issues/4970
 	var signingKey *rsa.PrivateKey
-	if cmd.RunCommand.Auth.AuthFlags.SigningKey == nil || cmd.RunCommand.Auth.AuthFlags.SigningKey.PrivateKey == nil {
+	if cmd.RunCommand.Auth.AuthFlags.SigningKey == nil || cmd.RunCommand.Auth.AuthFlags.SigningKey.RSA == nil {
 		var err error
-		signingKey, err = rsa.GenerateKey(rand.Reader, 2048)
+		signingKey, err = rsa.GenerateKey(rand.Reader, 4096)
 		if err != nil {
 			return fmt.Errorf("failed to generate session signing key: %s", err)
 		}
 
-		cmd.RunCommand.Auth.AuthFlags.SigningKey = &flag.PrivateKey{PrivateKey: signingKey}
+		cmd.RunCommand.Auth.AuthFlags.SigningKey = &flag.PrivateKey{RSA: signingKey}
 	} else {
-		signingKey = cmd.RunCommand.Auth.AuthFlags.SigningKey.PrivateKey
+		signingKey = cmd.RunCommand.Auth.AuthFlags.SigningKey.RSA
 	}
 
 	cmd.TSACommand.PeerAddress = cmd.PeerAddress
@@ -170,7 +172,7 @@ func (cmd *WebCommand) validateSystemClaimValues() error {
 	return nil
 }
 
-func deriveCredentialFromKey(key *rsa.PrivateKey, purpose string) (string, error) {
+func deriveCredentialFromKey(key any, purpose string) (string, error) {
 	marshaledKey, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return "", err

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -271,21 +272,50 @@ func (cmd *TSACommand) configureSSHServer(sessionAuthTeam *sessionTeam, authoriz
 		},
 	}
 
-	signer, err := ssh.NewSignerFromKey(cmd.HostKey)
+	signer, err := NewHostSigner(cmd.HostKey.Key())
 	if err != nil {
-		return nil, fmt.Errorf("failed to create signer from host key: %s", err)
+		return nil, err
 	}
-
-	signerWithAlgorithms, err := ssh.NewSignerWithAlgorithms(signer.(ssh.AlgorithmSigner), []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create private key with restricted algorithms: %s", err)
-	}
-
-	config.AddHostKey(signerWithAlgorithms)
+	config.AddHostKey(signer)
 
 	return config, nil
 }
 
 func (cmd *TSACommand) debugBindAddr() string {
 	return fmt.Sprintf("%s:%d", cmd.DebugBindIP, cmd.DebugBindPort)
+}
+
+func NewHostSigner(key any) (ssh.MultiAlgorithmSigner, error) {
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create signer from host key: %s", err)
+	}
+
+	algorithmSigner, ok := signer.(ssh.MultiAlgorithmSigner)
+	if !ok {
+		return nil, fmt.Errorf("host key type %q cannot report supported signing algorithms", signer.PublicKey().Type())
+	}
+
+	allowedAlgorithms := []string{
+		ssh.KeyAlgoRSASHA256,
+		ssh.KeyAlgoRSASHA512,
+		ssh.KeyAlgoMLDSA44,
+		ssh.KeyAlgoMLDSA44Ed25519,
+		ssh.KeyAlgoMLDSA65,
+		ssh.KeyAlgoMLDSA87,
+	}
+	supportedAlgorithms := algorithmSigner.Algorithms()
+	algorithms := slices.DeleteFunc(allowedAlgorithms, func(algorithm string) bool {
+		return !slices.Contains(supportedAlgorithms, algorithm)
+	})
+	if len(algorithms) == 0 {
+		return nil, fmt.Errorf("host key type %q has no allowed signing algorithms", signer.PublicKey().Type())
+	}
+
+	signerWithAlgorithms, err := ssh.NewSignerWithAlgorithms(algorithmSigner, algorithms)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private key with restricted algorithms: %s", err)
+	}
+
+	return signerWithAlgorithms, nil
 }

@@ -3,7 +3,6 @@ package tsa
 import (
 	"bytes"
 	"context"
-	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,7 +52,7 @@ type Client struct {
 	Hosts    []string
 	HostKeys []ssh.PublicKey
 
-	PrivateKey *rsa.PrivateKey
+	PrivateKey any
 
 	Worker atc.Worker
 }
