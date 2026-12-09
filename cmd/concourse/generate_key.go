@@ -27,9 +27,14 @@ func (cmd *GenerateKeyCommand) Execute(args []string) error {
 			return fmt.Errorf("failed to generate key: %w", err)
 		}
 
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			return fmt.Errorf("failed to marshal key: %w", err)
+		}
+
 		privateKey := &pem.Block{
 			Type:  "PRIVATE KEY",
-			Bytes: x509.MarshalPKCS1PrivateKey(key),
+			Bytes: der,
 		}
 
 		keyFile, err := os.Create(cmd.FilePath)
