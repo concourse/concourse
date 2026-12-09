@@ -1,6 +1,8 @@
 package algorithm_test
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 )
 
@@ -1922,6 +1924,40 @@ var _ = DescribeTable("Input resolving",
 		},
 	}),
 
+	Entry("fails fast when the pinned version has not passed yet, even if the pinned input is resolved last", Example{
+		DB: unpassedPinDB(30),
+
+		Inputs: Inputs{
+			{
+				Name:     "resource-y",
+				Resource: "resource-y",
+				Passed:   []string{"upstream-job"},
+			},
+			{
+				Name:     "resource-z",
+				Resource: "resource-z",
+				Passed:   []string{"upstream-job"},
+			},
+			{
+				Name:     "resource-x",
+				Resource: "resource-x",
+				Version:  Version{Pinned: "rx-pinned"},
+				Passed:   []string{"upstream-job"},
+			},
+		},
+
+		Result: Result{
+			OK: false,
+			Errors: map[string]string{
+				"resource-x": "no satisfiable builds from passed jobs found for set of inputs",
+				"resource-y": "no satisfiable builds from passed jobs found for set of inputs",
+				"resource-z": "no satisfiable builds from passed jobs found for set of inputs",
+			},
+		},
+
+		MaxQueries: 20,
+	}),
+
 	Entry("uses the build that includes the pinned with passed while there are multiple inputs", Example{
 		DB: DB{
 			BuildOutputs: []DBRow{
@@ -3287,3 +3323,29 @@ var _ = DescribeTable("Input resolving",
 		},
 	}),
 )
+
+// unpassedPinDB returns builds of upstream-job that each output a new version
+// of resource-x, resource-y and resource-z, and a version of resource-x,
+// rx-pinned, that none of them output.
+func unpassedPinDB(builds int) DB {
+	var rows DB
+	for i := 1; i <= builds; i++ {
+		for _, resource := range []string{"resource-x", "resource-y", "resource-z"} {
+			rows.BuildOutputs = append(rows.BuildOutputs, DBRow{
+				Job:        "upstream-job",
+				BuildID:    i,
+				Resource:   resource,
+				Version:    fmt.Sprintf("%s-v%d", resource, i),
+				CheckOrder: i,
+			})
+		}
+	}
+
+	rows.Resources = append(rows.Resources, DBRow{
+		Resource:   "resource-x",
+		Version:    "rx-pinned",
+		CheckOrder: builds + 1,
+	})
+
+	return rows
+}
