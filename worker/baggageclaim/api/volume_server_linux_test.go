@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -84,6 +85,65 @@ var _ = Describe("Volume Server", func() {
 		err := os.RemoveAll(tempDir + "/*")
 		Expect(err).NotTo(HaveOccurred())
 	})
+
+	DescribeTable("preserves a requested file symlink in the stream-out archive", func(p2p bool) {
+		const handle = "symlink-volume"
+		body := new(bytes.Buffer)
+		Expect(json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
+			Handle:     handle,
+			Strategy:   encStrategy(map[string]string{"type": "empty"}),
+			Privileged: true,
+		})).To(Succeed())
+
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/volumes", body))
+		Expect(recorder.Code).To(Equal(http.StatusCreated))
+
+		dataPath := filepath.Join(volumeDir, "live", handle, "volume")
+		Expect(os.WriteFile(filepath.Join(dataPath, "target.txt"), []byte("file content"), 0644)).To(Succeed())
+		Expect(os.Symlink("target.txt", filepath.Join(dataPath, "link.txt"))).To(Succeed())
+
+		var archive io.Reader
+		recorder = httptest.NewRecorder()
+		if p2p {
+			received := make(chan []byte, 1)
+			receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, err := io.ReadAll(r.Body)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				received <- data
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			DeferCleanup(receiver.Close)
+			request := httptest.NewRequest(http.MethodPut, "/volumes/"+handle+"/stream-p2p-out?path=link.txt&encoding=gzip&streamInURL="+receiver.URL+"/volumes/destination/stream-in", nil)
+			handler.ServeHTTP(recorder, request)
+			Expect(recorder.Code).To(Equal(http.StatusOK))
+			Expect(recorder.Body.String()).To(Equal("ok"))
+			var data []byte
+			Expect(received).To(Receive(&data))
+			archive = bytes.NewReader(data)
+		} else {
+			request := httptest.NewRequest(http.MethodPut, "/volumes/"+handle+"/stream-out?path=link.txt", nil)
+			request.Header.Set("Accept-Encoding", string(baggageclaim.GzipEncoding))
+			handler.ServeHTTP(recorder, request)
+			Expect(recorder.Code).To(Equal(http.StatusOK))
+			archive = recorder.Body
+		}
+
+		gzipReader, err := gzip.NewReader(archive)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(gzipReader.Close)
+		header, err := tar.NewReader(gzipReader).Next()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(header.Name).To(Equal("link.txt"))
+		Expect(header.Typeflag).To(Equal(byte(tar.TypeSymlink)))
+		Expect(header.Linkname).To(Equal("target.txt"))
+	},
+		Entry("directly", false),
+		Entry("peer to peer", true),
+	)
 
 	Describe("streaming tar files into volumes", func() {
 		var (
