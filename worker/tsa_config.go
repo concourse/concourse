@@ -16,7 +16,7 @@ func (config TSAConfig) Client(worker atc.Worker) *tsa.Client {
 	return &tsa.Client{
 		Hosts:      config.Hosts,
 		HostKeys:   config.PublicKey.Keys,
-		PrivateKey: config.WorkerPrivateKey.PrivateKey,
+		PrivateKey: config.WorkerPrivateKey.Key(),
 		Worker:     worker,
 	}
 }

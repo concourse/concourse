@@ -67,7 +67,7 @@ var _ = BeforeEach(func() {
 	signingKey, err := rsa.GenerateKey(rand.Reader, 1024)
 	Expect(err).ToNot(HaveOccurred())
 
-	cmd.Auth.AuthFlags.SigningKey = &flag.PrivateKey{PrivateKey: signingKey}
+	cmd.Auth.AuthFlags.SigningKey = &flag.PrivateKey{RSA: signingKey}
 
 	postgresRunner.CreateTestDBFromTemplate()
 
