@@ -20,8 +20,8 @@ services:
       - ../hack/keys:/concourse-keys
     environment:
       CONCOURSE_SESSION_SIGNING_KEY: /concourse-keys/session_signing_key
-      CONCOURSE_TSA_AUTHORIZED_KEYS: /concourse-keys/authorized_worker_keys
-      CONCOURSE_TSA_HOST_KEY: /concourse-keys/tsa_host_key
+      CONCOURSE_TSA_AUTHORIZED_KEYS: /concourse-keys/mldsa/authorized_worker_keys
+      CONCOURSE_TSA_HOST_KEY: /concourse-keys/mldsa/tsa_host_key
       CONCOURSE_PEER_ADDRESS: web-1
 
       CONCOURSE_LOG_LEVEL: debug
@@ -45,8 +45,8 @@ services:
       - ../hack/keys:/concourse-keys
     environment:
       CONCOURSE_SESSION_SIGNING_KEY: /concourse-keys/session_signing_key
-      CONCOURSE_TSA_AUTHORIZED_KEYS: /concourse-keys/authorized_worker_keys
-      CONCOURSE_TSA_HOST_KEY: /concourse-keys/tsa_host_key
+      CONCOURSE_TSA_AUTHORIZED_KEYS: /concourse-keys/mldsa/authorized_worker_keys
+      CONCOURSE_TSA_HOST_KEY: /concourse-keys/mldsa/tsa_host_key
       CONCOURSE_PEER_ADDRESS: web-2
 
       CONCOURSE_LOG_LEVEL: debug

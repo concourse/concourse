@@ -4,7 +4,10 @@ set -e -u
 
 cd $(dirname $0)
 
-concourse generate-key -t rsa -b 1024 -f session_signing_key
-concourse generate-key -t mldsa44 -f tsa_host_key
-concourse generate-key -t mldsa44 -f worker_key
-cp worker_key.pub authorized_worker_keys
+concourse generate-key -t rsa -b 4096 -f session_signing_key
+concourse generate-key -t ssh -b 4096 -f rsa/tsa_host_key
+concourse generate-key -t ssh -b 4096 -f rsa/worker_key
+concourse generate-key -t mldsa44 -f mldsa/tsa_host_key
+concourse generate-key -t mldsa44 -f mldsa/worker_key
+cp rsa/worker_key.pub rsa/authorized_worker_keys
+cp mldsa/worker_key.pub mldsa/authorized_worker_keys

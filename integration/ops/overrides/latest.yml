@@ -1,6 +1,12 @@
 services:
   web:
     image: ${TEST_CONCOURSE_LATEST_IMAGE:-concourse/concourse:latest}
+    environment:
+      CONCOURSE_TSA_AUTHORIZED_KEYS: /concourse-keys/rsa/authorized_worker_keys
+      CONCOURSE_TSA_HOST_KEY: /concourse-keys/rsa/tsa_host_key
 
   worker:
     image: ${TEST_CONCOURSE_LATEST_IMAGE:-concourse/concourse:latest}
+    environment:
+      CONCOURSE_TSA_PUBLIC_KEY: /concourse-keys/rsa/tsa_host_key.pub
+      CONCOURSE_TSA_WORKER_PRIVATE_KEY: /concourse-keys/rsa/worker_key
