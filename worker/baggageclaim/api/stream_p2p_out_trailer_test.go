@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"uuid"
 
 	"code.cloudfoundry.org/lager/v3/lagertest"
 	"github.com/concourse/concourse/v8/tracing"
@@ -33,9 +34,11 @@ var _ = Describe("stream-p2p-out byte count trailer", func() {
 	var (
 		fakeRepo *volumefakes.FakeRepository
 		server   *httptest.Server
+		handle   string
 	)
 
 	BeforeEach(func() {
+		handle = uuid.NewV4().String()
 		fakeRepo = new(volumefakes.FakeRepository)
 		handler, err := api.NewHandler(lagertest.NewTestLogger("volume-server"), nil, fakeRepo, regexp.MustCompile("eth0"), 4, 7766)
 		Expect(err).NotTo(HaveOccurred())
@@ -49,7 +52,7 @@ var _ = Describe("stream-p2p-out byte count trailer", func() {
 	// streamP2pOut makes the request the ATC makes and returns the drained body
 	// text with the response, whose trailers are only set after EOF.
 	streamP2pOut := func() (string, *http.Response) {
-		request, err := http.NewRequest("PUT", server.URL+"/volumes/some-handle/stream-p2p-out?path=.&streamInURL="+streamInURL+"&encoding=gzip", nil)
+		request, err := http.NewRequest("PUT", server.URL+"/volumes/"+handle+"/stream-p2p-out?path=.&streamInURL="+streamInURL+"&encoding=gzip", nil)
 		Expect(err).NotTo(HaveOccurred())
 		response, err := http.DefaultClient.Do(request)
 		Expect(err).NotTo(HaveOccurred())
@@ -84,9 +87,9 @@ var _ = Describe("stream-p2p-out byte count trailer", func() {
 		defer func() { tracing.Configured = false }()
 
 		fakeRepo.StreamP2pOutReturns(4096, nil)
-		fakeRepo.GetVolumeReturns(volume.Volume{Handle: "some-handle", Path: "/some/path"}, true, nil)
+		fakeRepo.GetVolumeReturns(volume.Volume{Handle: handle, Path: "/some/path"}, true, nil)
 
-		vol, found, err := bclient.New(server.URL, http.DefaultTransport).LookupVolume(context.Background(), "some-handle")
+		vol, found, err := bclient.New(server.URL, http.DefaultTransport).LookupVolume(context.Background(), handle)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 

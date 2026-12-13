@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+	"uuid"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -96,7 +97,7 @@ var _ = Describe("Volume Server", func() {
 			body := &bytes.Buffer{}
 
 			err := json.NewEncoder(body).Encode(baggageclaim.VolumeRequest{
-				Handle: "some-handle",
+				Handle: uuid.NewV4().String(),
 				Strategy: encStrategy(map[string]string{
 					"type": "empty",
 				}),
