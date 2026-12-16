@@ -12,7 +12,7 @@ import (
 )
 
 type PrivateKey struct {
-	// These fields are only exported for tests. Use Key() instead.
+	// Try to avoid using these fields directly. Use Key() instead.
 	RSA       *rsa.PrivateKey
 	MLDSA     *mldsa.PrivateKey
 	COMPOSITE *ssh.CompositePrivateKey
@@ -47,7 +47,7 @@ func (pk *PrivateKey) UnmarshalFlag(path string) error {
 	case *ssh.CompositePrivateKey:
 		pk.COMPOSITE = k
 	default:
-		return fmt.Errorf("unsupported private key type. Must be RSA or ML-DSA.")
+		return fmt.Errorf("unsupported private key type.")
 	}
 
 	return nil

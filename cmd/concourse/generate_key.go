@@ -32,24 +32,14 @@ func (cmd *GenerateKeyCommand) Execute(args []string) error {
 			return fmt.Errorf("failed to marshal key: %w", err)
 		}
 
-		privateKey := &pem.Block{
+		privateKey := pem.EncodeToMemory(&pem.Block{
 			Type:  "PRIVATE KEY",
 			Bytes: der,
-		}
+		})
 
-		keyFile, err := os.Create(cmd.FilePath)
+		err = os.WriteFile(cmd.FilePath, privateKey, 0600)
 		if err != nil {
-			return fmt.Errorf("failed to create key file: %w", err)
-		}
-
-		err = pem.Encode(keyFile, privateKey)
-		if err != nil {
-			return fmt.Errorf("failed to write key: %w", err)
-		}
-
-		err = keyFile.Close()
-		if err != nil {
-			return fmt.Errorf("failed to close key file: %w", err)
+			return fmt.Errorf("failed to write private key file: %w", err)
 		}
 
 		fmt.Println("wrote private key to", cmd.FilePath)
@@ -57,24 +47,14 @@ func (cmd *GenerateKeyCommand) Execute(args []string) error {
 		if cmd.Type == "ssh" {
 			pubFilePath := cmd.FilePath + ".pub"
 
-			pubKeyFile, err := os.Create(pubFilePath)
-			if err != nil {
-				return fmt.Errorf("failed to create key file: %w", err)
-			}
-
 			sshPubKey, err := ssh.NewPublicKey(key.Public())
 			if err != nil {
 				return fmt.Errorf("failed to convert ssh public key: %w", err)
 			}
 
-			_, err = pubKeyFile.Write(ssh.MarshalAuthorizedKey(sshPubKey))
+			err = os.WriteFile(pubFilePath, ssh.MarshalAuthorizedKey(sshPubKey), 0644)
 			if err != nil {
 				return fmt.Errorf("failed to write public key: %w", err)
-			}
-
-			err = pubKeyFile.Close()
-			if err != nil {
-				return fmt.Errorf("failed to close key file: %w", err)
 			}
 
 			fmt.Println("wrote ssh public key to", pubFilePath)
@@ -125,7 +105,7 @@ func (cmd *GenerateKeyCommand) generateMldsaKeyPair(params mldsa.Parameters) err
 	if err != nil {
 		return fmt.Errorf("failed to write public key to file: %w", err)
 	}
-	fmt.Println("wrote ML-DSA public key to", cmd.FilePath)
+	fmt.Println("wrote ML-DSA public key to", cmd.FilePath+".pub")
 
 	return nil
 }
