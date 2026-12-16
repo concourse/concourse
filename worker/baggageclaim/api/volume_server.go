@@ -37,6 +37,7 @@ var ErrSetPrivilegedFailed = errors.New("failed to change privileged status of v
 var ErrStreamInFailed = errors.New("failed to stream in to volume")
 var ErrStreamOutFailed = errors.New("failed to stream out from volume")
 var ErrStreamOutNotFound = errors.New("no such file or directory")
+var ErrStreamOutPathEscape = errors.New("given path escapes the volume")
 var ErrStreamP2pOutFailed = errors.New("failed to stream p2p out from volume")
 var ErrGetP2pUrlFailed = errors.New("failed to get p2p url, network interface list is empty")
 var ErrGetListSysNetworkInterface = errors.New("failed to get a list of the system's network interface")
@@ -598,6 +599,14 @@ func (vs *VolumeServer) StreamOut(w http.ResponseWriter, req *http.Request) {
 		if os.IsNotExist(err) {
 			hLog.Info("source-path-not-found")
 			RespondWithError(w, ErrStreamOutNotFound, http.StatusNotFound)
+			return
+		}
+
+		// error returned by os.Root operations. Currently no better way
+		// to detect this error.
+		if strings.Contains(err.Error(), "path escapes from parent") {
+			hLog.Info("path-escapes-volume")
+			RespondWithError(w, ErrStreamOutPathEscape, http.StatusBadRequest)
 			return
 		}
 

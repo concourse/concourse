@@ -522,6 +522,17 @@ var _ = Describe("Volume Server", func() {
 			Expect(responseError.Message).To(Equal("no such file or directory"))
 		})
 
+		It("returns 400 when the source path escapes the volume", func() {
+			request := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/volumes/%s/stream-out?path=..", myVolume.Handle), nil)
+			request.Header.Set("Accept-Encoding", string(baggageclaim.GzipEncoding))
+			recorder := httptest.NewRecorder()
+
+			handler.ServeHTTP(recorder, request)
+
+			Expect(recorder.Code).To(Equal(http.StatusBadRequest))
+			Expect(recorder.Body.String()).To(MatchJSON(`{"error":"given path escapes the volume"}`))
+		})
+
 		Context("when streaming a file", func() {
 
 			JustBeforeEach(func() {
