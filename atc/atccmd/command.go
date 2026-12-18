@@ -1999,8 +1999,9 @@ func (cmd *RunCommand) constructAuthHandler(
 		Expiration:        cmd.Auth.AuthFlags.Expiration,
 		IssuerURL:         issuerURL.String(),
 		RedirectURL:       redirectURL.String(),
-		SigningKey:        cmd.Auth.AuthFlags.SigningKey.PrivateKey,
-		Storage:           storage,
+		// TODO: switch to Key() once Dex supports ML-DSA
+		SigningKey: cmd.Auth.AuthFlags.SigningKey.RSA,
+		Storage:    storage,
 	})
 	if err != nil {
 		return nil, err
@@ -2047,7 +2048,8 @@ func (cmd *RunCommand) constructSkyHandler(
 		Scopes:       []string{"openid", "profile", "email", "federated:id", "groups"},
 	}
 
-	marshaledKey, err := x509.MarshalPKCS8PrivateKey(cmd.Auth.AuthFlags.SigningKey.PrivateKey)
+	// TODO: switch to Key() once Dex supports ML-DSA
+	marshaledKey, err := x509.MarshalPKCS8PrivateKey(cmd.Auth.AuthFlags.SigningKey.RSA)
 	if err != nil {
 		return nil, fmt.Errorf("sky server reading session signing key: %w", err)
 	}
