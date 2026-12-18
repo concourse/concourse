@@ -3,95 +3,42 @@ package emitterfakes
 
 import (
 	"sync"
-	"time"
 
 	"github.com/concourse/concourse/v8/atc/metric/emitter"
-	client "github.com/influxdata/influxdb1-client/v2"
+	"github.com/influxdata/influxdb-client-go/v2/api"
 )
 
 type FakeInfluxDBClient struct {
-	CloseStub        func() error
+	CloseStub        func()
 	closeMutex       sync.RWMutex
 	closeArgsForCall []struct {
 	}
-	closeReturns struct {
-		result1 error
+	WriteAPIBlockingStub        func(string, string) api.WriteAPIBlocking
+	writeAPIBlockingMutex       sync.RWMutex
+	writeAPIBlockingArgsForCall []struct {
+		arg1 string
+		arg2 string
 	}
-	closeReturnsOnCall map[int]struct {
-		result1 error
+	writeAPIBlockingReturns struct {
+		result1 api.WriteAPIBlocking
 	}
-	PingStub        func(time.Duration) (time.Duration, string, error)
-	pingMutex       sync.RWMutex
-	pingArgsForCall []struct {
-		arg1 time.Duration
-	}
-	pingReturns struct {
-		result1 time.Duration
-		result2 string
-		result3 error
-	}
-	pingReturnsOnCall map[int]struct {
-		result1 time.Duration
-		result2 string
-		result3 error
-	}
-	QueryStub        func(client.Query) (*client.Response, error)
-	queryMutex       sync.RWMutex
-	queryArgsForCall []struct {
-		arg1 client.Query
-	}
-	queryReturns struct {
-		result1 *client.Response
-		result2 error
-	}
-	queryReturnsOnCall map[int]struct {
-		result1 *client.Response
-		result2 error
-	}
-	QueryAsChunkStub        func(client.Query) (*client.ChunkedResponse, error)
-	queryAsChunkMutex       sync.RWMutex
-	queryAsChunkArgsForCall []struct {
-		arg1 client.Query
-	}
-	queryAsChunkReturns struct {
-		result1 *client.ChunkedResponse
-		result2 error
-	}
-	queryAsChunkReturnsOnCall map[int]struct {
-		result1 *client.ChunkedResponse
-		result2 error
-	}
-	WriteStub        func(client.BatchPoints) error
-	writeMutex       sync.RWMutex
-	writeArgsForCall []struct {
-		arg1 client.BatchPoints
-	}
-	writeReturns struct {
-		result1 error
-	}
-	writeReturnsOnCall map[int]struct {
-		result1 error
+	writeAPIBlockingReturnsOnCall map[int]struct {
+		result1 api.WriteAPIBlocking
 	}
 	invocations      map[string][][]interface{}
 	invocationsMutex sync.RWMutex
 }
 
-func (fake *FakeInfluxDBClient) Close() error {
+func (fake *FakeInfluxDBClient) Close() {
 	fake.closeMutex.Lock()
-	ret, specificReturn := fake.closeReturnsOnCall[len(fake.closeArgsForCall)]
 	fake.closeArgsForCall = append(fake.closeArgsForCall, struct {
 	}{})
 	stub := fake.CloseStub
-	fakeReturns := fake.closeReturns
 	fake.recordInvocation("Close", []interface{}{})
 	fake.closeMutex.Unlock()
 	if stub != nil {
-		return stub()
+		fake.CloseStub()
 	}
-	if specificReturn {
-		return ret.result1
-	}
-	return fakeReturns.result1
 }
 
 func (fake *FakeInfluxDBClient) CloseCallCount() int {
@@ -100,242 +47,25 @@ func (fake *FakeInfluxDBClient) CloseCallCount() int {
 	return len(fake.closeArgsForCall)
 }
 
-func (fake *FakeInfluxDBClient) CloseCalls(stub func() error) {
+func (fake *FakeInfluxDBClient) CloseCalls(stub func()) {
 	fake.closeMutex.Lock()
 	defer fake.closeMutex.Unlock()
 	fake.CloseStub = stub
 }
 
-func (fake *FakeInfluxDBClient) CloseReturns(result1 error) {
-	fake.closeMutex.Lock()
-	defer fake.closeMutex.Unlock()
-	fake.CloseStub = nil
-	fake.closeReturns = struct {
-		result1 error
-	}{result1}
-}
-
-func (fake *FakeInfluxDBClient) CloseReturnsOnCall(i int, result1 error) {
-	fake.closeMutex.Lock()
-	defer fake.closeMutex.Unlock()
-	fake.CloseStub = nil
-	if fake.closeReturnsOnCall == nil {
-		fake.closeReturnsOnCall = make(map[int]struct {
-			result1 error
-		})
-	}
-	fake.closeReturnsOnCall[i] = struct {
-		result1 error
-	}{result1}
-}
-
-func (fake *FakeInfluxDBClient) Ping(arg1 time.Duration) (time.Duration, string, error) {
-	fake.pingMutex.Lock()
-	ret, specificReturn := fake.pingReturnsOnCall[len(fake.pingArgsForCall)]
-	fake.pingArgsForCall = append(fake.pingArgsForCall, struct {
-		arg1 time.Duration
-	}{arg1})
-	stub := fake.PingStub
-	fakeReturns := fake.pingReturns
-	fake.recordInvocation("Ping", []interface{}{arg1})
-	fake.pingMutex.Unlock()
+func (fake *FakeInfluxDBClient) WriteAPIBlocking(arg1 string, arg2 string) api.WriteAPIBlocking {
+	fake.writeAPIBlockingMutex.Lock()
+	ret, specificReturn := fake.writeAPIBlockingReturnsOnCall[len(fake.writeAPIBlockingArgsForCall)]
+	fake.writeAPIBlockingArgsForCall = append(fake.writeAPIBlockingArgsForCall, struct {
+		arg1 string
+		arg2 string
+	}{arg1, arg2})
+	stub := fake.WriteAPIBlockingStub
+	fakeReturns := fake.writeAPIBlockingReturns
+	fake.recordInvocation("WriteAPIBlocking", []interface{}{arg1, arg2})
+	fake.writeAPIBlockingMutex.Unlock()
 	if stub != nil {
-		return stub(arg1)
-	}
-	if specificReturn {
-		return ret.result1, ret.result2, ret.result3
-	}
-	return fakeReturns.result1, fakeReturns.result2, fakeReturns.result3
-}
-
-func (fake *FakeInfluxDBClient) PingCallCount() int {
-	fake.pingMutex.RLock()
-	defer fake.pingMutex.RUnlock()
-	return len(fake.pingArgsForCall)
-}
-
-func (fake *FakeInfluxDBClient) PingCalls(stub func(time.Duration) (time.Duration, string, error)) {
-	fake.pingMutex.Lock()
-	defer fake.pingMutex.Unlock()
-	fake.PingStub = stub
-}
-
-func (fake *FakeInfluxDBClient) PingArgsForCall(i int) time.Duration {
-	fake.pingMutex.RLock()
-	defer fake.pingMutex.RUnlock()
-	argsForCall := fake.pingArgsForCall[i]
-	return argsForCall.arg1
-}
-
-func (fake *FakeInfluxDBClient) PingReturns(result1 time.Duration, result2 string, result3 error) {
-	fake.pingMutex.Lock()
-	defer fake.pingMutex.Unlock()
-	fake.PingStub = nil
-	fake.pingReturns = struct {
-		result1 time.Duration
-		result2 string
-		result3 error
-	}{result1, result2, result3}
-}
-
-func (fake *FakeInfluxDBClient) PingReturnsOnCall(i int, result1 time.Duration, result2 string, result3 error) {
-	fake.pingMutex.Lock()
-	defer fake.pingMutex.Unlock()
-	fake.PingStub = nil
-	if fake.pingReturnsOnCall == nil {
-		fake.pingReturnsOnCall = make(map[int]struct {
-			result1 time.Duration
-			result2 string
-			result3 error
-		})
-	}
-	fake.pingReturnsOnCall[i] = struct {
-		result1 time.Duration
-		result2 string
-		result3 error
-	}{result1, result2, result3}
-}
-
-func (fake *FakeInfluxDBClient) Query(arg1 client.Query) (*client.Response, error) {
-	fake.queryMutex.Lock()
-	ret, specificReturn := fake.queryReturnsOnCall[len(fake.queryArgsForCall)]
-	fake.queryArgsForCall = append(fake.queryArgsForCall, struct {
-		arg1 client.Query
-	}{arg1})
-	stub := fake.QueryStub
-	fakeReturns := fake.queryReturns
-	fake.recordInvocation("Query", []interface{}{arg1})
-	fake.queryMutex.Unlock()
-	if stub != nil {
-		return stub(arg1)
-	}
-	if specificReturn {
-		return ret.result1, ret.result2
-	}
-	return fakeReturns.result1, fakeReturns.result2
-}
-
-func (fake *FakeInfluxDBClient) QueryCallCount() int {
-	fake.queryMutex.RLock()
-	defer fake.queryMutex.RUnlock()
-	return len(fake.queryArgsForCall)
-}
-
-func (fake *FakeInfluxDBClient) QueryCalls(stub func(client.Query) (*client.Response, error)) {
-	fake.queryMutex.Lock()
-	defer fake.queryMutex.Unlock()
-	fake.QueryStub = stub
-}
-
-func (fake *FakeInfluxDBClient) QueryArgsForCall(i int) client.Query {
-	fake.queryMutex.RLock()
-	defer fake.queryMutex.RUnlock()
-	argsForCall := fake.queryArgsForCall[i]
-	return argsForCall.arg1
-}
-
-func (fake *FakeInfluxDBClient) QueryReturns(result1 *client.Response, result2 error) {
-	fake.queryMutex.Lock()
-	defer fake.queryMutex.Unlock()
-	fake.QueryStub = nil
-	fake.queryReturns = struct {
-		result1 *client.Response
-		result2 error
-	}{result1, result2}
-}
-
-func (fake *FakeInfluxDBClient) QueryReturnsOnCall(i int, result1 *client.Response, result2 error) {
-	fake.queryMutex.Lock()
-	defer fake.queryMutex.Unlock()
-	fake.QueryStub = nil
-	if fake.queryReturnsOnCall == nil {
-		fake.queryReturnsOnCall = make(map[int]struct {
-			result1 *client.Response
-			result2 error
-		})
-	}
-	fake.queryReturnsOnCall[i] = struct {
-		result1 *client.Response
-		result2 error
-	}{result1, result2}
-}
-
-func (fake *FakeInfluxDBClient) QueryAsChunk(arg1 client.Query) (*client.ChunkedResponse, error) {
-	fake.queryAsChunkMutex.Lock()
-	ret, specificReturn := fake.queryAsChunkReturnsOnCall[len(fake.queryAsChunkArgsForCall)]
-	fake.queryAsChunkArgsForCall = append(fake.queryAsChunkArgsForCall, struct {
-		arg1 client.Query
-	}{arg1})
-	stub := fake.QueryAsChunkStub
-	fakeReturns := fake.queryAsChunkReturns
-	fake.recordInvocation("QueryAsChunk", []interface{}{arg1})
-	fake.queryAsChunkMutex.Unlock()
-	if stub != nil {
-		return stub(arg1)
-	}
-	if specificReturn {
-		return ret.result1, ret.result2
-	}
-	return fakeReturns.result1, fakeReturns.result2
-}
-
-func (fake *FakeInfluxDBClient) QueryAsChunkCallCount() int {
-	fake.queryAsChunkMutex.RLock()
-	defer fake.queryAsChunkMutex.RUnlock()
-	return len(fake.queryAsChunkArgsForCall)
-}
-
-func (fake *FakeInfluxDBClient) QueryAsChunkCalls(stub func(client.Query) (*client.ChunkedResponse, error)) {
-	fake.queryAsChunkMutex.Lock()
-	defer fake.queryAsChunkMutex.Unlock()
-	fake.QueryAsChunkStub = stub
-}
-
-func (fake *FakeInfluxDBClient) QueryAsChunkArgsForCall(i int) client.Query {
-	fake.queryAsChunkMutex.RLock()
-	defer fake.queryAsChunkMutex.RUnlock()
-	argsForCall := fake.queryAsChunkArgsForCall[i]
-	return argsForCall.arg1
-}
-
-func (fake *FakeInfluxDBClient) QueryAsChunkReturns(result1 *client.ChunkedResponse, result2 error) {
-	fake.queryAsChunkMutex.Lock()
-	defer fake.queryAsChunkMutex.Unlock()
-	fake.QueryAsChunkStub = nil
-	fake.queryAsChunkReturns = struct {
-		result1 *client.ChunkedResponse
-		result2 error
-	}{result1, result2}
-}
-
-func (fake *FakeInfluxDBClient) QueryAsChunkReturnsOnCall(i int, result1 *client.ChunkedResponse, result2 error) {
-	fake.queryAsChunkMutex.Lock()
-	defer fake.queryAsChunkMutex.Unlock()
-	fake.QueryAsChunkStub = nil
-	if fake.queryAsChunkReturnsOnCall == nil {
-		fake.queryAsChunkReturnsOnCall = make(map[int]struct {
-			result1 *client.ChunkedResponse
-			result2 error
-		})
-	}
-	fake.queryAsChunkReturnsOnCall[i] = struct {
-		result1 *client.ChunkedResponse
-		result2 error
-	}{result1, result2}
-}
-
-func (fake *FakeInfluxDBClient) Write(arg1 client.BatchPoints) error {
-	fake.writeMutex.Lock()
-	ret, specificReturn := fake.writeReturnsOnCall[len(fake.writeArgsForCall)]
-	fake.writeArgsForCall = append(fake.writeArgsForCall, struct {
-		arg1 client.BatchPoints
-	}{arg1})
-	stub := fake.WriteStub
-	fakeReturns := fake.writeReturns
-	fake.recordInvocation("Write", []interface{}{arg1})
-	fake.writeMutex.Unlock()
-	if stub != nil {
-		return stub(arg1)
+		return stub(arg1, arg2)
 	}
 	if specificReturn {
 		return ret.result1
@@ -343,45 +73,45 @@ func (fake *FakeInfluxDBClient) Write(arg1 client.BatchPoints) error {
 	return fakeReturns.result1
 }
 
-func (fake *FakeInfluxDBClient) WriteCallCount() int {
-	fake.writeMutex.RLock()
-	defer fake.writeMutex.RUnlock()
-	return len(fake.writeArgsForCall)
+func (fake *FakeInfluxDBClient) WriteAPIBlockingCallCount() int {
+	fake.writeAPIBlockingMutex.RLock()
+	defer fake.writeAPIBlockingMutex.RUnlock()
+	return len(fake.writeAPIBlockingArgsForCall)
 }
 
-func (fake *FakeInfluxDBClient) WriteCalls(stub func(client.BatchPoints) error) {
-	fake.writeMutex.Lock()
-	defer fake.writeMutex.Unlock()
-	fake.WriteStub = stub
+func (fake *FakeInfluxDBClient) WriteAPIBlockingCalls(stub func(string, string) api.WriteAPIBlocking) {
+	fake.writeAPIBlockingMutex.Lock()
+	defer fake.writeAPIBlockingMutex.Unlock()
+	fake.WriteAPIBlockingStub = stub
 }
 
-func (fake *FakeInfluxDBClient) WriteArgsForCall(i int) client.BatchPoints {
-	fake.writeMutex.RLock()
-	defer fake.writeMutex.RUnlock()
-	argsForCall := fake.writeArgsForCall[i]
-	return argsForCall.arg1
+func (fake *FakeInfluxDBClient) WriteAPIBlockingArgsForCall(i int) (string, string) {
+	fake.writeAPIBlockingMutex.RLock()
+	defer fake.writeAPIBlockingMutex.RUnlock()
+	argsForCall := fake.writeAPIBlockingArgsForCall[i]
+	return argsForCall.arg1, argsForCall.arg2
 }
 
-func (fake *FakeInfluxDBClient) WriteReturns(result1 error) {
-	fake.writeMutex.Lock()
-	defer fake.writeMutex.Unlock()
-	fake.WriteStub = nil
-	fake.writeReturns = struct {
-		result1 error
+func (fake *FakeInfluxDBClient) WriteAPIBlockingReturns(result1 api.WriteAPIBlocking) {
+	fake.writeAPIBlockingMutex.Lock()
+	defer fake.writeAPIBlockingMutex.Unlock()
+	fake.WriteAPIBlockingStub = nil
+	fake.writeAPIBlockingReturns = struct {
+		result1 api.WriteAPIBlocking
 	}{result1}
 }
 
-func (fake *FakeInfluxDBClient) WriteReturnsOnCall(i int, result1 error) {
-	fake.writeMutex.Lock()
-	defer fake.writeMutex.Unlock()
-	fake.WriteStub = nil
-	if fake.writeReturnsOnCall == nil {
-		fake.writeReturnsOnCall = make(map[int]struct {
-			result1 error
+func (fake *FakeInfluxDBClient) WriteAPIBlockingReturnsOnCall(i int, result1 api.WriteAPIBlocking) {
+	fake.writeAPIBlockingMutex.Lock()
+	defer fake.writeAPIBlockingMutex.Unlock()
+	fake.WriteAPIBlockingStub = nil
+	if fake.writeAPIBlockingReturnsOnCall == nil {
+		fake.writeAPIBlockingReturnsOnCall = make(map[int]struct {
+			result1 api.WriteAPIBlocking
 		})
 	}
-	fake.writeReturnsOnCall[i] = struct {
-		result1 error
+	fake.writeAPIBlockingReturnsOnCall[i] = struct {
+		result1 api.WriteAPIBlocking
 	}{result1}
 }
 
