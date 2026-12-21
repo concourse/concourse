@@ -56,6 +56,9 @@ type Example struct {
 	Result     Result
 	Iterations int
 	Error      error
+
+	// MaxQueries, if set, limits the queries the algorithm may run.
+	MaxQueries int
 }
 
 type Inputs []Input
@@ -144,6 +147,7 @@ func (example Example) Run() {
 
 	cache := gocache.New(10*time.Second, 10*time.Second)
 
+	var counter *countingConn
 	var versionsDB db.VersionsDB
 	if example.LoadDB != "" {
 		if os.Getenv("ALGORITHM_REGRESSION") == "" {
@@ -152,7 +156,13 @@ func (example Example) Run() {
 
 		versionsDB = example.importVersionsDB(ctx, setup, cache, resources)
 	} else {
-		versionsDB = example.setupVersionsDB(ctx, setup, cache, resources)
+		var conn db.DbConn = dbConn
+		if example.MaxQueries != 0 {
+			counter = &countingConn{DbConn: dbConn}
+			conn = counter
+		}
+
+		versionsDB = example.setupVersionsDB(ctx, conn, setup, cache, resources)
 	}
 
 	inputConfigs := make(db.InputConfigs, len(example.Inputs))
@@ -195,6 +205,57 @@ func (example Example) Run() {
 		example.assert(ctx, setup, alg, job, inputConfigs)
 		cache.Flush()
 	}
+
+	if counter != nil {
+		Expect(counter.queries).To(BeNumerically("<=", example.MaxQueries))
+	}
+}
+
+// countingConn counts the queries run through it, so that an example can
+// limit how much work the algorithm does.
+type countingConn struct {
+	db.DbConn
+	queries int
+}
+
+func (c *countingConn) Begin() (db.Tx, error) {
+	c.queries++
+	return c.DbConn.Begin()
+}
+
+func (c *countingConn) BeginTx(ctx context.Context, opts *sql.TxOptions) (db.Tx, error) {
+	c.queries++
+	return c.DbConn.BeginTx(ctx, opts)
+}
+
+func (c *countingConn) Exec(query string, args ...any) (sql.Result, error) {
+	c.queries++
+	return c.DbConn.Exec(query, args...)
+}
+
+func (c *countingConn) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	c.queries++
+	return c.DbConn.ExecContext(ctx, query, args...)
+}
+
+func (c *countingConn) Query(query string, args ...any) (*sql.Rows, error) {
+	c.queries++
+	return c.DbConn.Query(query, args...)
+}
+
+func (c *countingConn) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	c.queries++
+	return c.DbConn.QueryContext(ctx, query, args...)
+}
+
+func (c *countingConn) QueryRow(query string, args ...any) sq.RowScanner {
+	c.queries++
+	return c.DbConn.QueryRow(query, args...)
+}
+
+func (c *countingConn) QueryRowContext(ctx context.Context, query string, args ...any) sq.RowScanner {
+	c.queries++
+	return c.DbConn.QueryRowContext(ctx, query, args...)
 }
 
 func (example Example) importVersionsDB(ctx context.Context, setup setupDB, cache *gocache.Cache, resources map[string]atc.ResourceConfig) db.VersionsDB {
@@ -515,11 +576,11 @@ func (example Example) importVersionsDB(ctx context.Context, setup setupDB, cach
 	return versionsDB
 }
 
-func (example Example) setupVersionsDB(ctx context.Context, setup setupDB, cache *gocache.Cache, resources map[string]atc.ResourceConfig) db.VersionsDB {
+func (example Example) setupVersionsDB(ctx context.Context, conn db.DbConn, setup setupDB, cache *gocache.Cache, resources map[string]atc.ResourceConfig) db.VersionsDB {
 	_, span := tracing.StartSpan(ctx, "setupVersionsDB", tracing.Attrs{})
 	defer span.End()
 
-	versionsDB := db.NewVersionsDB(dbConn, 2, cache)
+	versionsDB := db.NewVersionsDB(conn, 2, cache)
 
 	for _, row := range example.DB.Resources {
 		setup.insertRowVersion(resources, row)

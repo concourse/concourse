@@ -79,6 +79,20 @@ func (r *groupResolver) Resolve(ctx context.Context) (map[string]*versionCandida
 		}
 
 		r.pins[i] = version
+
+		// A pinned input can only be satisfied by builds of its passed jobs that
+		// output the pinned version. If one of those jobs has no such build yet,
+		// fail now instead of searching every combination of its builds.
+		passed, err := r.pinPassedEveryJob(ctx, i)
+		if err != nil {
+			tracing.End(span, err)
+			return nil, "", err
+		}
+
+		if !passed {
+			span.SetStatus(codes.Error, "pinned version has not passed")
+			return nil, db.NoSatisfiableBuilds, nil
+		}
 	}
 
 	resolved, failure, err := r.tryResolve(ctx)
@@ -100,6 +114,31 @@ func (r *groupResolver) Resolve(ctx context.Context) (map[string]*versionCandida
 
 	span.SetStatus(codes.Ok, "")
 	return finalCandidates, "", nil
+}
+
+func (r *groupResolver) pinPassedEveryJob(ctx context.Context, inputIndex int) (bool, error) {
+	inputConfig := r.inputConfigs[inputIndex]
+	pinned := map[string][]string{
+		strconv.Itoa(inputConfig.ResourceID): {string(r.pins[inputIndex])},
+	}
+
+	for _, passedJobID := range r.orderJobs(inputConfig.Passed) {
+		builds, err := r.vdb.SuccessfulBuildsVersionConstrained(ctx, passedJobID, pinned)
+		if err != nil {
+			return false, err
+		}
+
+		_, found, err := builds.Next(ctx)
+		if err != nil {
+			return false, err
+		}
+
+		if !found {
+			return false, nil
+		}
+	}
+
+	return true, nil
 }
 
 func (r *groupResolver) tryResolve(ctx context.Context) (bool, db.ResolutionFailure, error) {
