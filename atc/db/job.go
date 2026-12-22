@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1011,6 +1012,11 @@ func (j *job) isMaxInFlightReached(tx Tx, buildID int) (bool, error) {
 		return false, err
 	}
 
+	err = j.lockSerialGroups(tx, serialGroups)
+	if err != nil {
+		return false, err
+	}
+
 	builds, err := j.getRunningBuildsBySerialGroup(tx, serialGroups)
 	if err != nil {
 		return false, err
@@ -1061,6 +1067,24 @@ func (j *job) getSerialGroups(tx Tx) ([]string, error) {
 	}
 
 	return serialGroups, nil
+}
+
+func (j *job) lockSerialGroups(tx Tx, serialGroups []string) error {
+	lockIDs := make([]lock.LockID, len(serialGroups))
+	for i, serialGroup := range serialGroups {
+		lockIDs[i] = lock.NewSerialGroupLockID(j.pipelineID, serialGroup)
+	}
+
+	slices.SortFunc(lockIDs, slices.Compare[lock.LockID])
+
+	for _, lockID := range lockIDs {
+		_, err := tx.Exec("SELECT pg_advisory_xact_lock($1, $2)", lockID[0], lockID[1])
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (j *job) RequestSchedule() error {

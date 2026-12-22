@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -1390,6 +1391,125 @@ var _ = Describe("Job", func() {
 					Expect(reloadFound).To(BeTrue())
 				})
 			})
+		})
+	})
+
+	Describe("ScheduleBuild with concurrent jobs in a serial group", func() {
+		type scheduleResult struct {
+			scheduled bool
+			err       error
+		}
+
+		var (
+			jobConns    []db.DbConn
+			blockerConn *sql.DB
+			observer    *sql.DB
+			concurrent  db.Pipeline
+		)
+
+		BeforeEach(func() {
+			var err error
+			concurrent, _, err = team.SavePipeline(atc.PipelineRef{Name: "concurrent-pipeline"}, atc.Config{
+				Jobs: atc.JobConfigs{
+					{Name: "first-job", SerialGroups: []string{"shared-group", "first-group"}},
+					{Name: "second-job", SerialGroups: []string{"second-group", "shared-group"}},
+					{Name: "unrelated-job", SerialGroups: []string{"unrelated-group"}},
+				},
+			}, db.ConfigVersion(0), false)
+			Expect(err).ToNot(HaveOccurred())
+
+			jobConns = nil
+			blockerConn = postgresRunner.OpenSingleton()
+			observer = postgresRunner.OpenSingleton()
+		})
+
+		AfterEach(func() {
+			for _, conn := range jobConns {
+				Expect(conn.Close()).To(Succeed())
+			}
+			Expect(blockerConn.Close()).To(Succeed())
+			Expect(observer.Close()).To(Succeed())
+		})
+
+		jobOnOwnConn := func(name string) db.Job {
+			conn := postgresRunner.OpenConn()
+			jobConns = append(jobConns, conn)
+
+			ownTeam, found, err := db.NewTeamFactory(conn, lockFactory).FindTeam(team.Name())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeTrue())
+
+			ownPipeline, found, err := ownTeam.Pipeline(atc.PipelineRef{Name: concurrent.Name()})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeTrue())
+
+			ownJob, found, err := ownPipeline.Job(name)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(found).To(BeTrue())
+
+			return ownJob
+		}
+
+		schedule := func(job db.Job, build db.Build) <-chan scheduleResult {
+			results := make(chan scheduleResult, 1)
+			go func() {
+				defer GinkgoRecover()
+				scheduled, err := job.ScheduleBuild(build)
+				results <- scheduleResult{scheduled, err}
+			}()
+			return results
+		}
+
+		lockWaiters := func() int {
+			var count int
+			err := observer.QueryRow(`
+				SELECT count(*)
+				FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'
+			`).Scan(&count)
+			Expect(err).ToNot(HaveOccurred())
+			return count
+		}
+
+		It("does not let two jobs sharing a serial group both schedule a build", func() {
+			firstJob := jobOnOwnConn("first-job")
+			secondJob := jobOnOwnConn("second-job")
+			unrelatedJob := jobOnOwnConn("unrelated-job")
+
+			firstBuild, err := firstJob.CreateBuild(defaultBuildCreatedBy)
+			Expect(err).ToNot(HaveOccurred())
+
+			secondBuild, err := secondJob.CreateBuild(defaultBuildCreatedBy)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(secondJob.SaveNextInputMapping(nil, true)).To(Succeed())
+
+			unrelatedBuild, err := unrelatedJob.CreateBuild(defaultBuildCreatedBy)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(unrelatedJob.SaveNextInputMapping(nil, true)).To(Succeed())
+
+			blocker, err := blockerConn.Begin()
+			Expect(err).ToNot(HaveOccurred())
+			defer blocker.Rollback()
+
+			_, err = blocker.Exec("SELECT id FROM jobs WHERE id = $1 FOR UPDATE", secondJob.ID())
+			Expect(err).ToNot(HaveOccurred())
+
+			secondResults := schedule(secondJob, secondBuild)
+			Eventually(lockWaiters).Should(Equal(1))
+
+			Eventually(schedule(unrelatedJob, unrelatedBuild)).Should(Receive(Equal(scheduleResult{scheduled: true})))
+
+			Expect(firstJob.SaveNextInputMapping(nil, true)).To(Succeed())
+
+			firstResults := schedule(firstJob, firstBuild)
+			Eventually(func() bool {
+				return len(firstResults) == 1 || lockWaiters() == 2
+			}).Should(BeTrue())
+
+			Expect(blocker.Commit()).To(Succeed())
+
+			Eventually(secondResults).Should(Receive(Equal(scheduleResult{scheduled: true})))
+			Eventually(firstResults).Should(Receive(Equal(scheduleResult{scheduled: false})))
 		})
 	})
 

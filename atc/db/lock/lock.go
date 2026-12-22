@@ -27,6 +27,7 @@ const (
 	LockTypeInMemoryCheckBuildTracking
 	LockTypeResourceGet
 	LockTypeVolumeStreaming
+	LockTypeSerialGroup
 )
 
 const (
@@ -94,6 +95,10 @@ func NewResourceScanningLockID() LockID {
 
 func NewJobSchedulingLockID(jobID int) LockID {
 	return LockID{LockTypeJobScheduling, jobID}
+}
+
+func NewSerialGroupLockID(pipelineID int, serialGroup string) LockID {
+	return LockID{LockTypeSerialGroup, lockIDFromString(fmt.Sprintf("%d-%s", pipelineID, serialGroup))}
 }
 
 func NewInMemoryCheckBuildTrackingLockID(checkableType string, checkableId int) LockID {
