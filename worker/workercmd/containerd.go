@@ -206,7 +206,12 @@ func (cmd *WorkerCommand) containerdRunner(logger lager.Logger) (ifrit.Runner, e
 		bin    = "containerd"
 	)
 
-	err := os.MkdirAll(root, 0755)
+	err := CheckPrivilegedModeDevices(cmd.Containerd.PrivilegedMode, tunDevicePath)
+	if err != nil {
+		return nil, err
+	}
+
+	err = os.MkdirAll(root, 0755)
 	if err != nil {
 		return nil, err
 	}
