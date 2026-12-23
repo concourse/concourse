@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"uuid"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -36,7 +38,7 @@ var _ = Describe("Empty Strategy", func() {
 
 			JustBeforeEach(func() {
 				var err error
-				firstVolume, err = client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{})
+				firstVolume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{})
 				Expect(err).NotTo(HaveOccurred())
 			})
 
@@ -64,7 +66,7 @@ var _ = Describe("Empty Strategy", func() {
 
 					JustBeforeEach(func() {
 						var err error
-						secondVolume, err = client.CreateVolume(ctx, "second-handle", baggageclaim.VolumeSpec{})
+						secondVolume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{})
 						Expect(err).NotTo(HaveOccurred())
 					})
 
@@ -99,7 +101,7 @@ var _ = Describe("Empty Strategy", func() {
 
 				BeforeEach(func() {
 					var err error
-					createdVolume, err = client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{Properties: properties})
+					createdVolume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{Properties: properties})
 					Expect(err).NotTo(HaveOccurred())
 				})
 

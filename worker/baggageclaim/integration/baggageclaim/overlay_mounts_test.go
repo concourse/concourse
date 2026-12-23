@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"syscall"
+	"uuid"
 
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	"github.com/moby/sys/mountinfo"
@@ -53,7 +54,7 @@ var _ = Describe("baggageclaim restart", func() {
 		)
 
 		BeforeEach(func() {
-			createdVolume, err = client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{Strategy: baggageclaim.EmptyStrategy{}})
+			createdVolume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{Strategy: baggageclaim.EmptyStrategy{}})
 			Expect(err).NotTo(HaveOccurred())
 
 			dataInParent = writeData(createdVolume.Path())
@@ -61,7 +62,7 @@ var _ = Describe("baggageclaim restart", func() {
 
 			createdCOWVolume, err = client.CreateVolume(
 				ctx,
-				"some-cow-handle",
+				uuid.NewV4().String(),
 				baggageclaim.VolumeSpec{
 					Strategy:   baggageclaim.COWStrategy{Parent: createdVolume},
 					Properties: map[string]string{},
@@ -78,7 +79,7 @@ var _ = Describe("baggageclaim restart", func() {
 
 			createdCOWCOWVolume, err = client.CreateVolume(
 				ctx,
-				"some-cow-cow-handle",
+				uuid.NewV4().String(),
 				baggageclaim.VolumeSpec{
 					Strategy:   baggageclaim.COWStrategy{Parent: createdCOWVolume},
 					Properties: map[string]string{},
@@ -135,13 +136,13 @@ var _ = Describe("baggageclaim restart", func() {
 		)
 
 		BeforeEach(func() {
-			rootVolume, err = client.CreateVolume(ctx, "root-handle", baggageclaim.VolumeSpec{Strategy: baggageclaim.EmptyStrategy{}})
+			rootVolume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{Strategy: baggageclaim.EmptyStrategy{}})
 			Expect(err).NotTo(HaveOccurred())
 
 			dataFile = writeData(rootVolume.Path())
 			Expect(dataExistsInVolume(dataFile, rootVolume.Path())).To(BeTrue())
 
-			cowVolume, err = client.CreateVolume(ctx, "cow-handle", baggageclaim.VolumeSpec{
+			cowVolume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{
 				Strategy:   baggageclaim.COWStrategy{Parent: rootVolume},
 				Properties: map[string]string{},
 			})

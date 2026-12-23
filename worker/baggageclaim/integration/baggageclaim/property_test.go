@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"uuid"
+
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,7 +27,7 @@ var _ = Describe("Properties", func() {
 	})
 
 	It("can manage properties", func() {
-		emptyVolume, err := client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{
+		emptyVolume, err := client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{
 			Properties: baggageclaim.VolumeProperties{
 				"property-name": "property-value",
 			},
@@ -59,10 +61,10 @@ var _ = Describe("Properties", func() {
 	})
 
 	It("can find a volume by its properties", func() {
-		_, err := client.CreateVolume(ctx, "some-handle-1", baggageclaim.VolumeSpec{})
+		_, err := client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{})
 		Expect(err).NotTo(HaveOccurred())
 
-		emptyVolume, err := client.CreateVolume(ctx, "some-handle-2", baggageclaim.VolumeSpec{
+		emptyVolume, err := client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{
 			Properties: baggageclaim.VolumeProperties{
 				"property-name": "property-value",
 			},
@@ -85,7 +87,7 @@ var _ = Describe("Properties", func() {
 	})
 
 	It("returns ErrVolumeNotFound if the specified volume does not exist", func() {
-		volume, err := client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{})
+		volume, err := client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{})
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(volume.Destroy(ctx)).To(Succeed())

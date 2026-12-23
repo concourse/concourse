@@ -163,6 +163,12 @@ func (vs *VolumeServer) CreateVolumeAsyncCancel(w http.ResponseWriter, req *http
 	hLog.Debug("start")
 	defer hLog.Debug("done")
 
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
+
 	promise := vs.volumePromises.GetPromise(handle)
 	if promise == nil {
 		w.WriteHeader(http.StatusNotFound)
@@ -192,6 +198,12 @@ func (vs *VolumeServer) CreateVolumeAsyncCheck(w http.ResponseWriter, req *http.
 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
+
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
 
 	promise := vs.volumePromises.GetPromise(handle)
 	if promise == nil {
@@ -240,6 +252,12 @@ func (vs *VolumeServer) DestroyVolume(w http.ResponseWriter, req *http.Request) 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
 
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
+
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
 	err := vs.volumeRepo.DestroyVolume(ctx, handle)
@@ -287,6 +305,11 @@ func (vs *VolumeServer) DestroyVolumes(w http.ResponseWriter, req *http.Request)
 		handleWg.Add(1)
 		go func(handle string) {
 			defer handleWg.Done()
+
+			if _, err := uuid.Parse(handle); err != nil {
+				volumeLog.Error("invalid-handle", err)
+				errChan <- fmt.Errorf("invalid handle: %w", err)
+			}
 
 			err := vs.volumeRepo.DestroyVolume(ctx, handle)
 			if err != nil {
@@ -371,6 +394,12 @@ func (vs *VolumeServer) GetVolume(w http.ResponseWriter, req *http.Request) {
 	hLog.Debug("start")
 	defer hLog.Debug("done")
 
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
+
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
 	vol, found, err := vs.volumeRepo.GetVolume(ctx, handle)
@@ -402,6 +431,12 @@ func (vs *VolumeServer) SetProperty(w http.ResponseWriter, req *http.Request) {
 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
+
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
 
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
@@ -444,6 +479,12 @@ func (vs *VolumeServer) GetPrivileged(w http.ResponseWriter, req *http.Request) 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
 
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
+
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
 	privileged, err := vs.volumeRepo.GetPrivileged(ctx, handle)
@@ -473,6 +514,12 @@ func (vs *VolumeServer) SetPrivileged(w http.ResponseWriter, req *http.Request) 
 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
+
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
 
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
@@ -512,6 +559,12 @@ func (vs *VolumeServer) StreamIn(w http.ResponseWriter, req *http.Request) {
 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
+
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
 
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
@@ -574,6 +627,12 @@ func (vs *VolumeServer) StreamOut(w http.ResponseWriter, req *http.Request) {
 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
+
+	if _, err := uuid.Parse(handle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		hLog.Error("invalid-handle", err)
+		return
+	}
 
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
@@ -675,6 +734,12 @@ func (vs *VolumeServer) StreamP2pOut(w http.ResponseWriter, req *http.Request) {
 
 	hLog.Debug("start")
 	defer hLog.Debug("done")
+
+	if _, err := uuid.Parse(handle); err != nil {
+		hLog.Error("invalid-handle", err)
+		RespondWithError(w, ErrStreamP2pOutFailed, http.StatusBadRequest)
+		return
+	}
 
 	ctx := lagerctx.NewContext(req.Context(), hLog)
 
@@ -822,6 +887,10 @@ func (vs *VolumeServer) prepareCreate(w http.ResponseWriter, req *http.Request, 
 			RespondWithError(w, ErrCreateVolumeFailed, http.StatusBadRequest)
 			return baggageclaim.VolumeRequest{}, "", nil, hLog, err
 		}
+	}
+
+	if _, err := uuid.Parse(handle); err != nil {
+		return baggageclaim.VolumeRequest{}, "", nil, hLog, fmt.Errorf("invalid handle: %w", err)
 	}
 
 	hLog = hLog.WithData(lager.Data{

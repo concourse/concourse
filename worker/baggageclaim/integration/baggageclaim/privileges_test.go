@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"syscall"
+	"uuid"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -84,7 +85,7 @@ var _ = Describe("Privileges", func() {
 
 		client = runner.Client()
 
-		baseVolume, err = client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{})
+		baseVolume, err = client.CreateVolume(ctx, uuid.NewV4().String(), baggageclaim.VolumeSpec{})
 		Expect(err).NotTo(HaveOccurred())
 
 		dataFilename = writeData(baseVolume.Path())
