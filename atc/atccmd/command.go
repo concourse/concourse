@@ -1989,7 +1989,7 @@ func (cmd *RunCommand) constructAuthHandler(
 	redirectURL := cmd.ExternalURL.URL.ResolveReference(redirectPath)
 
 	// Add public fly client
-	cmd.Auth.AuthFlags.Clients[flyClientID] = flyClientSecret
+	cmd.Auth.AuthFlags.Clients[flyClientID] = flag.DexClient{Secret: flyClientSecret}
 
 	dexServer, err := dexserver.NewDexServer(&dexserver.DexConfig{
 		Logger:            logger.Session("dex"),

@@ -54,8 +54,8 @@ var _ = BeforeEach(func() {
 		"m-user":  "m-user",
 		"o-user":  "o-user",
 	}
-	cmd.Auth.AuthFlags.Clients = map[string]string{
-		"client-id": "client-secret",
+	cmd.Auth.AuthFlags.Clients = map[string]flag.DexClient{
+		"client-id": {Secret: "client-secret"},
 	}
 	cmd.Server.ClientID = "client-id"
 	cmd.Server.ClientSecret = "client-secret"

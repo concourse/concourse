@@ -133,8 +133,8 @@ func (cmd *WebCommand) populateSharedFlags() error {
 		cmd.RunCommand.Server.ClientSecret = webClientSecret
 	}
 
-	cmd.RunCommand.Auth.AuthFlags.Clients[cmd.TSACommand.ClientID] = cmd.TSACommand.ClientSecret
-	cmd.RunCommand.Auth.AuthFlags.Clients[cmd.RunCommand.Server.ClientID] = cmd.RunCommand.Server.ClientSecret
+	cmd.RunCommand.Auth.AuthFlags.Clients[cmd.TSACommand.ClientID] = flag.DexClient{Secret: cmd.TSACommand.ClientSecret}
+	cmd.RunCommand.Auth.AuthFlags.Clients[cmd.RunCommand.Server.ClientID] = flag.DexClient{Secret: cmd.RunCommand.Server.ClientSecret}
 
 	// if we're using the 'aud' as the SystemClaimKey then we want to validate
 	// that the SystemClaimValues contains our TSA Client. If it's not 'aud' then

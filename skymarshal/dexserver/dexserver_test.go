@@ -205,8 +205,8 @@ var _ = Describe("Dex Server", func() {
 
 		Context("when clients are configured", func() {
 			BeforeEach(func() {
-				config.Clients = map[string]string{
-					"some-client-id": "some-client-secret",
+				config.Clients = map[string]flag.DexClient{
+					"some-client-id": {Secret: "some-client-secret"},
 				}
 				config.RedirectURL = "http://example.com"
 			})
@@ -217,7 +217,40 @@ var _ = Describe("Dex Server", func() {
 				Expect(clients).To(HaveLen(1))
 				Expect(clients[0].ID).To(Equal("some-client-id"))
 				Expect(clients[0].Secret).To(Equal("some-client-secret"))
-				Expect(clients[0].RedirectURIs).To(ContainElement("http://example.com"))
+				Expect(clients[0].RedirectURIs).To(ConsistOf("http://example.com"))
+			})
+
+			Context("when a client has a custom redirect URI", func() {
+				BeforeEach(func() {
+					config.Clients = map[string]flag.DexClient{
+						"some-client-id": {Secret: "some-client-secret"},
+						"mcp-client-id": {
+							Secret:      "mcp-client-secret",
+							RedirectURI: "https://mcp.example.com/setup/callback",
+						},
+					}
+				})
+
+				It("registers each client with the right redirect URIs", func() {
+					clients, err := storage.ListClients(context.TODO())
+					Expect(err).NotTo(HaveOccurred())
+					Expect(clients).To(HaveLen(2))
+
+					secrets := map[string]string{}
+					redirectURIs := map[string][]string{}
+					for _, c := range clients {
+						secrets[c.ID] = c.Secret
+						redirectURIs[c.ID] = c.RedirectURIs
+					}
+
+					By("registering the custom client with only its own redirect URI")
+					Expect(secrets["mcp-client-id"]).To(Equal("mcp-client-secret"))
+					Expect(redirectURIs["mcp-client-id"]).To(ConsistOf("https://mcp.example.com/setup/callback"))
+
+					By("keeping the default redirect URI for clients without one")
+					Expect(secrets["some-client-id"]).To(Equal("some-client-secret"))
+					Expect(redirectURIs["some-client-id"]).To(ConsistOf("http://example.com"))
+				})
 			})
 		})
 	})
