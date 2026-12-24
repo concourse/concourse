@@ -3,11 +3,14 @@ package migration_test
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"code.cloudfoundry.org/lager/v3"
 
+	atcdb "github.com/concourse/concourse/v8/atc/db"
 	"github.com/concourse/concourse/v8/atc/db/encryption"
 	"github.com/concourse/concourse/v8/atc/db/lock"
 	"github.com/concourse/concourse/v8/atc/db/migration"
@@ -41,6 +44,139 @@ var _ = Describe("Encryption", func() {
 		for _, closer := range lockDB {
 			closer.Close()
 		}
+	})
+
+	Context("embedded columns", func() {
+		var key1, key2 *encryption.Key
+
+		BeforeEach(func() {
+			key1 = createKey("AES256Key-32Characters1234567890")
+			key2 = createKey("AES256Key-32Characters0987654321")
+		})
+
+		It("supports keyed migrations to a version before mtls_certs existed", func() {
+			const previousVersion = 1791226800
+			migrator := migration.NewMigrator(db, lockFactory)
+			Expect(migrator.Migrate(key1, nil, previousVersion)).To(Succeed())
+			Expect(migrator.Up(key2, key1)).To(Succeed())
+			Expect(migrator.Migrate(nil, key2, previousVersion)).To(Succeed())
+		})
+
+		It("preserves the certificate pairs and CA when enabling, rotating and removing encryption", func() {
+			readCerts := func(newKey, oldKey *encryption.Key) ([][]byte, [][]byte, *x509.CertPool) {
+				GinkgoHelper()
+				logger := lager.NewLogger("cert-store")
+				conn, err := atcdb.Open(logger, "pgx", postgresRunner.DataSourceName(), newKey, oldKey, "test", lockFactory)
+				Expect(err).NotTo(HaveOccurred())
+				defer conn.Close()
+
+				clients, servers, pool, err := atcdb.NewCertStore(conn, lockFactory, logger).GetCerts()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(clients).To(HaveLen(1))
+				Expect(servers).To(HaveLen(1))
+				return clients[0].Certificate, servers[0].Certificate, pool
+			}
+
+			client, server, ca := readCerts(nil, nil)
+			for _, step := range []struct{ newKey, oldKey *encryption.Key }{
+				{key1, nil},
+				{key2, key1},
+				{nil, key2},
+			} {
+				gotClient, gotServer, gotCA := readCerts(step.newKey, step.oldKey)
+				Expect(gotClient).To(Equal(client))
+				Expect(gotServer).To(Equal(server))
+				Expect(gotCA.Equal(ca)).To(BeTrue())
+			}
+		})
+
+		Context("with partially migrated fields", func() {
+			var migrator migration.Migrator
+			plaintext := encryption.NewNoEncryption()
+			data := [4][]byte{{0, 0xff}, {1, 0xfe}, {2, 0xfd}, {3, 0xfc}}
+
+			BeforeEach(func() {
+				migrator = migration.NewMigrator(db, lockFactory)
+				Expect(migrator.Up(nil, nil)).To(Succeed())
+			})
+
+			insertFields := func(strategies [4]encryption.Strategy) [4][]byte {
+				GinkgoHelper()
+				var fields [4][]byte
+				for i, strategy := range strategies {
+					encoded, err := encryption.EncryptEmbeddedColumn(strategy, data[i])
+					Expect(err).NotTo(HaveOccurred())
+					fields[i] = encoded
+				}
+				_, err := db.Exec(`
+					INSERT INTO mtls_certs (client_key, server_key, ca_cert, cert_chain)
+					VALUES ($1, $2, $3, $4)
+				`, fields[0], fields[1], fields[2], fields[3])
+				Expect(err).NotTo(HaveOccurred())
+				return fields
+			}
+
+			readFields := func() [4][]byte {
+				GinkgoHelper()
+				var fields [4][]byte
+				err := db.QueryRow("SELECT client_key, server_key, ca_cert, cert_chain FROM mtls_certs").
+					Scan(&fields[0], &fields[1], &fields[2], &fields[3])
+				Expect(err).NotTo(HaveOccurred())
+				return fields
+			}
+
+			expectFields := func(strategy encryption.Strategy) [4][]byte {
+				GinkgoHelper()
+				fields := readFields()
+				for i, raw := range fields {
+					var field encryption.EmbeddedColumn
+					Expect(json.Unmarshal(raw, &field)).To(Succeed())
+					decoded, err := field.Decrypt(strategy)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(decoded).To(Equal(data[i]))
+				}
+				return fields
+			}
+
+			It("encrypts only the remaining plaintext fields", func() {
+				before := insertFields([4]encryption.Strategy{key1, plaintext, key1, plaintext})
+				Expect(migrator.Up(key1, nil)).To(Succeed())
+				after := expectFields(key1)
+				Expect(after[0]).To(Equal(before[0]))
+				Expect(after[2]).To(Equal(before[2]))
+			})
+
+			It("decrypts only the remaining encrypted fields", func() {
+				insertFields([4]encryption.Strategy{plaintext, key1, plaintext, key1})
+				Expect(migrator.Up(nil, key1)).To(Succeed())
+				expectFields(plaintext)
+			})
+
+			It("rotates old-key and plaintext fields while preserving new-key fields", func() {
+				before := insertFields([4]encryption.Strategy{key1, key2, plaintext, key1})
+				Expect(migrator.Up(key2, key1)).To(Succeed())
+				after := expectFields(key2)
+				Expect(after[1]).To(Equal(before[1]))
+				Expect(migrator.Up(key2, key1)).To(Succeed())
+				Expect(readFields()).To(Equal(after))
+			})
+
+			It("rejects an unknown key without changing the row", func() {
+				unknown := createKey("AES256Key-32Characters9564567123")
+				before := insertFields([4]encryption.Strategy{key1, plaintext, key2, unknown})
+				Expect(migrator.Up(key2, key1)).To(MatchError(migration.ErrEncryptedWithUnknownKey))
+				Expect(readFields()).To(Equal(before))
+			})
+
+			It("reports malformed JSON without changing the row", func() {
+				insertFields([4]encryption.Strategy{key1, plaintext, key2, key1})
+				_, err := db.Exec("UPDATE mtls_certs SET cert_chain = $1", []byte("{"))
+				Expect(err).NotTo(HaveOccurred())
+				before := readFields()
+				Expect(migrator.Up(key2, key1)).To(MatchError(ContainSubstring("mtls_certs.cert_chain")))
+				Expect(readFields()).To(Equal(before))
+			})
+		})
 	})
 
 	Context("starting with unencrypted DB", func() {

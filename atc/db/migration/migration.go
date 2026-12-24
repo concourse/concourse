@@ -349,6 +349,10 @@ func (helper *migrator) Migrate(newKey, oldKey *encryption.Key, toVersion int) e
 		}
 	}
 
+	if newKey != nil || oldKey != nil {
+		return helper.migrateEmbeddedColumns(newKey, oldKey)
+	}
+
 	return nil
 }
 
