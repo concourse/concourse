@@ -27,6 +27,7 @@ const (
 	LockTypeInMemoryCheckBuildTracking
 	LockTypeResourceGet
 	LockTypeVolumeStreaming
+	LockTypeMTLSCerts
 )
 
 const (
@@ -106,6 +107,10 @@ func NewVolumeStreamingLockID(resourceCacheID int, worker string) LockID {
 
 func NewResourceGetLockID(name string) LockID {
 	return LockID{LockTypeResourceGet, lockIDFromString(name)}
+}
+
+func NewMTLSCertsLockID() LockID {
+	return LockID{LockTypeMTLSCerts}
 }
 
 //counterfeiter:generate . LockFactory
@@ -270,6 +275,8 @@ func (l *lock) Release() error {
 
 	return nil
 }
+
+var _ LockDB = (*lockDB)(nil)
 
 type lockDB struct {
 	conn  *sql.DB

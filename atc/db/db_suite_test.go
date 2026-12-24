@@ -50,6 +50,7 @@ var (
 	workerTaskCacheFactory              db.WorkerTaskCacheFactory
 	userFactory                         db.UserFactory
 	dbWall                              db.Wall
+	certStore                           db.CertStore
 	fakeClock                           dbfakes.FakeClock
 	fakeRander                          *dbfakes.FakeComponentRand
 	fakeGoroutineCounter                *dbfakes.FakeGoroutineCounter
@@ -146,6 +147,7 @@ var _ = BeforeEach(func() {
 	workerTaskCacheFactory = db.NewWorkerTaskCacheFactory(dbConn)
 	userFactory = db.NewUserFactory(dbConn)
 	dbWall = db.NewWall(dbConn, &fakeClock)
+	certStore = db.NewCertStore(dbConn, lockFactory, logger)
 
 	builder = dbtest.NewBuilder(dbConn, lockFactory)
 
