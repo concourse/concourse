@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"code.cloudfoundry.org/lager/v3"
+	"github.com/concourse/concourse/v8/flag"
 	"github.com/concourse/concourse/v8/skymarshal/skycmd"
 	s "github.com/concourse/concourse/v8/skymarshal/storage"
 	"github.com/concourse/dex/server"
@@ -25,7 +26,7 @@ type DexConfig struct {
 	IssuerURL         string
 	SigningKey        *rsa.PrivateKey
 	Expiration        time.Duration
-	Clients           map[string]string
+	Clients           map[string]flag.DexClient
 	Users             map[string]string
 	PasswordConnector string
 	RedirectURL       string
@@ -88,11 +89,16 @@ func NewDexServerConfig(config *DexConfig) (server.Config, error) {
 		}
 	}
 
-	for clientId, clientSecret := range config.Clients {
+	for clientId, client := range config.Clients {
+		redirectURI := config.RedirectURL
+		if client.RedirectURI != "" {
+			redirectURI = client.RedirectURI
+		}
+
 		clients = append(clients, storage.Client{
 			ID:           clientId,
-			Secret:       clientSecret,
-			RedirectURIs: []string{config.RedirectURL},
+			Secret:       client.Secret,
+			RedirectURIs: []string{redirectURI},
 		})
 	}
 
