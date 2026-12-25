@@ -89,7 +89,7 @@ func (cmd *WebCommand) populateSharedFlags() error {
 	// https://github.com/dexidp/dex/issues/4970
 	var signingKey *rsa.PrivateKey
 	if cmd.RunCommand.Auth.AuthFlags.SigningKey == nil || cmd.RunCommand.Auth.AuthFlags.SigningKey.RSA == nil {
-		if cmd.RunCommand.Auth.AuthFlags.SigningKey != nil && cmd.RunCommand.Auth.AuthFlags.SigningKey.MLDSA != nil {
+		if cmd.RunCommand.Auth.AuthFlags.SigningKey != nil && cmd.RunCommand.Auth.AuthFlags.SigningKey.Key() != nil {
 			// TODO: remove when Dex supports ML-DSA
 			return errors.New("--session-signing-key must be an RSA key")
 		}
