@@ -103,6 +103,26 @@ var _ = Describe("Web Command", func() {
 		})
 	})
 
+	Context("when CONCOURSE_SESSION_SIGNING_KEY is a composite ML-DSA key", func() {
+		BeforeEach(func() {
+			compositeKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+			Expect(err).NotTo(HaveOccurred())
+
+			block, err := ssh.MarshalPrivateKey(compositeKey, "")
+			Expect(err).NotTo(HaveOccurred())
+
+			signingKeyFile := filepath.Join(GinkgoT().TempDir(), "session_signing_key")
+			err = os.WriteFile(signingKeyFile, pem.EncodeToMemory(block), 0600)
+			Expect(err).NotTo(HaveOccurred())
+
+			concourseCommand.Env = append(concourseCommand.Env, "CONCOURSE_SESSION_SIGNING_KEY="+signingKeyFile)
+		})
+
+		It("prints an error and exits", func() {
+			Eventually(concourseRunner.Err(), "5s").Should(gbytes.Say("--session-signing-key must be an RSA key"))
+		})
+	})
+
 	Context("with CONCOURSE_TSA_CLIENT_ID specified", func() {
 		BeforeEach(func() {
 			concourseCommand.Env = append(concourseCommand.Env, "CONCOURSE_TSA_CLIENT_ID=tsa-client-id")
