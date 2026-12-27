@@ -363,7 +363,8 @@ func (d dashboardFactory) constructJobsForDashboard() ([]atc.JobSummary, error) 
 		"n.id", "n.name", "n.status", "n.start_time", "n.end_time",
 		"t.id", "t.name", "t.status", "t.start_time", "t.end_time",
 		"j.paused_by",
-		"j.paused_at").
+		"j.paused_at",
+		"j.paused_comment").
 		From("jobs j").
 		Join("pipelines p ON j.pipeline_id = p.id").
 		Join("teams tm ON p.team_id = tm.id").
@@ -396,6 +397,7 @@ func (d dashboardFactory) constructJobsForDashboard() ([]atc.JobSummary, error) 
 			f, n, t              nullableBuild
 			jobPausedBy          sql.NullString
 			jobPausedAt          sql.NullTime
+			jobPausedComment     sql.NullString
 			pipelineInstanceVars sql.NullString
 		)
 
@@ -405,7 +407,7 @@ func (d dashboardFactory) constructJobsForDashboard() ([]atc.JobSummary, error) 
 			&f.id, &f.name, &f.status, &f.startTime, &f.endTime,
 			&n.id, &n.name, &n.status, &n.startTime, &n.endTime,
 			&t.id, &t.name, &t.status, &t.startTime, &t.endTime,
-			&jobPausedBy, &jobPausedAt)
+			&jobPausedBy, &jobPausedAt, &jobPausedComment)
 		if err != nil {
 			return nil, err
 		}
@@ -417,6 +419,8 @@ func (d dashboardFactory) constructJobsForDashboard() ([]atc.JobSummary, error) 
 		if jobPausedAt.Valid {
 			j.PausedAt = jobPausedAt.Time.Unix()
 		}
+
+		j.PausedComment = jobPausedComment.String
 
 		if pipelineInstanceVars.Valid {
 			err = json.Unmarshal([]byte(pipelineInstanceVars.String), &j.PipelineInstanceVars)

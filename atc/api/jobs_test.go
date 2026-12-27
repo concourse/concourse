@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/concourse/concourse/v8/atc"
@@ -2025,11 +2026,16 @@ var _ = Describe("Jobs API", func() {
 
 	Describe("PUT /api/v1/teams/:team_name/pipelines/:pipeline_name/jobs/:job_name/pause", func() {
 		var response *http.Response
+		var requestBody string
+
+		BeforeEach(func() {
+			requestBody = ""
+		})
 
 		JustBeforeEach(func() {
 			var err error
 
-			request, err := http.NewRequest("PUT", server.URL+"/api/v1/teams/some-team/pipelines/some-pipeline/jobs/job-name/pause", nil)
+			request, err := http.NewRequest("PUT", server.URL+"/api/v1/teams/some-team/pipelines/some-pipeline/jobs/job-name/pause", strings.NewReader(requestBody))
 			Expect(err).NotTo(HaveOccurred())
 
 			response, err = client.Do(request)
@@ -2055,6 +2061,34 @@ var _ = Describe("Jobs API", func() {
 					Expect(fakeJob.PauseCallCount()).To(Equal(1))
 
 					Expect(response.StatusCode).To(Equal(http.StatusOK))
+				})
+
+				It("pauses without a comment when there is no body", func() {
+					_, comment := fakeJob.PauseArgsForCall(0)
+					Expect(comment).To(BeEmpty())
+				})
+
+				Context("when a comment is given", func() {
+					BeforeEach(func() {
+						requestBody = `{"pause_comment":"broken upstream"}`
+					})
+
+					It("pauses the job with the comment", func() {
+						_, comment := fakeJob.PauseArgsForCall(0)
+						Expect(comment).To(Equal("broken upstream"))
+						Expect(response.StatusCode).To(Equal(http.StatusOK))
+					})
+				})
+
+				Context("when the body is malformed", func() {
+					BeforeEach(func() {
+						requestBody = "{"
+					})
+
+					It("returns a 400 without pausing", func() {
+						Expect(response.StatusCode).To(Equal(http.StatusBadRequest))
+						Expect(fakeJob.PauseCallCount()).To(BeZero())
+					})
 				})
 
 				Context("when the job is not found", func() {

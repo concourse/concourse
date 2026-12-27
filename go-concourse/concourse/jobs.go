@@ -1,6 +1,9 @@
 package concourse
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -96,18 +99,31 @@ func (team *team) JobBuilds(pipelineRef atc.PipelineRef, jobName string, page Pa
 	}
 }
 
-func (team *team) PauseJob(pipelineRef atc.PipelineRef, jobName string) (bool, error) {
+func (team *team) PauseJob(pipelineRef atc.PipelineRef, jobName string, comment string) (bool, error) {
 	params := rata.Params{
 		"pipeline_name": pipelineRef.Name,
 		"job_name":      jobName,
 		"team_name":     team.Name(),
 	}
 
-	err := team.connection.Send(internal.Request{
+	request := internal.Request{
 		RequestName: atc.PauseJob,
 		Params:      params,
 		Query:       pipelineRef.QueryParams(),
-	}, &internal.Response{})
+	}
+
+	if comment != "" {
+		buffer := &bytes.Buffer{}
+		err := json.NewEncoder(buffer).Encode(atc.PauseJobRequestBody{PauseComment: comment})
+		if err != nil {
+			return false, fmt.Errorf("Unable to marshal comment: %s", err)
+		}
+
+		request.Header = http.Header{"Content-Type": {"application/json"}}
+		request.Body = buffer
+	}
+
+	err := team.connection.Send(request, &internal.Response{})
 
 	switch err.(type) {
 	case nil:

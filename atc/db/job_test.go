@@ -191,7 +191,7 @@ var _ = Describe("Job", func() {
 			BeforeEach(func() {
 				initialRequestedTime = job.ScheduleRequestedTime()
 
-				err := job.Pause("")
+				err := job.Pause("", "")
 				Expect(err).ToNot(HaveOccurred())
 
 				found, err := job.Reload()
@@ -220,7 +220,7 @@ var _ = Describe("Job", func() {
 			BeforeEach(func() {
 				initialRequestedTime = job.ScheduleRequestedTime()
 
-				err := job.Pause("concourse")
+				err := job.Pause("concourse", "")
 				Expect(err).ToNot(HaveOccurred())
 
 				found, err := job.Reload()
@@ -230,6 +230,48 @@ var _ = Describe("Job", func() {
 
 			It("was paused by should be set", func() {
 				Expect(job.PausedBy()).To(Equal("concourse"))
+			})
+		})
+
+		Context("when pausing with a comment", func() {
+			BeforeEach(func() {
+				Expect(job.Pause("concourse", "broken upstream")).To(Succeed())
+
+				found, err := job.Reload()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(found).To(BeTrue())
+			})
+
+			It("stores the comment", func() {
+				Expect(job.PausedComment()).To(Equal("broken upstream"))
+			})
+
+			It("replaces the comment of a paused job, keeping who paused it and when", func() {
+				pausedAt := job.PausedAt()
+
+				Expect(job.Pause("someone-else", "still broken")).To(Succeed())
+				_, err := job.Reload()
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(job.PausedComment()).To(Equal("still broken"))
+				Expect(job.PausedBy()).To(Equal("concourse"))
+				Expect(job.PausedAt()).To(Equal(pausedAt))
+			})
+
+			It("keeps the comment when paused again without one", func() {
+				Expect(job.Pause("someone-else", "")).To(Succeed())
+				_, err := job.Reload()
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(job.PausedComment()).To(Equal("broken upstream"))
+			})
+
+			It("clears the comment on unpause", func() {
+				Expect(job.Unpause()).To(Succeed())
+				_, err := job.Reload()
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(job.PausedComment()).To(BeEmpty())
 			})
 		})
 
@@ -1017,7 +1059,7 @@ var _ = Describe("Job", func() {
 
 					Context("when the job is paused", func() {
 						BeforeEach(func() {
-							err := job.Pause("")
+							err := job.Pause("", "")
 							Expect(err).ToNot(HaveOccurred())
 						})
 
@@ -1317,7 +1359,7 @@ var _ = Describe("Job", func() {
 					err = otherSerialJob.SaveNextInputMapping(nil, true)
 					Expect(err).NotTo(HaveOccurred())
 
-					err = job.Pause("")
+					err = job.Pause("", "")
 					Expect(err).NotTo(HaveOccurred())
 				})
 

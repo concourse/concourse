@@ -1987,7 +1987,7 @@ var _ = Describe("Build", func() {
 
 				Context("when job is paused", func() {
 					BeforeEach(func() {
-						err := scenario.Job("some-job").Pause("")
+						err := scenario.Job("some-job").Pause("", "")
 						Expect(err).NotTo(HaveOccurred())
 
 						expectedBuildPrep.PausedJob = db.BuildPreparationStatusBlocking

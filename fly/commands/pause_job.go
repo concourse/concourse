@@ -12,6 +12,7 @@ type PauseJobCommand struct {
 	Job          flaghelpers.JobFlag                `short:"j" long:"job" required:"true" value-name:"PIPELINE/JOB" description:"Name of a job to pause"`
 	InstanceVars []flaghelpers.YAMLVariablePairFlag `short:"i" long:"instance-var" unquote:"false" value-name:"[NAME=YAML]" description:"Specify a YAML value for an instance variable (can be specified multiple times)"`
 	Team         string                             `long:"team" description:"Name of the team to which the job belongs, if different from the target default"`
+	Comment      string                             `short:"c" long:"comment" description:"Explain why the job is paused"`
 }
 
 func (command *PauseJobCommand) Execute(args []string) error {
@@ -41,7 +42,7 @@ func (command *PauseJobCommand) Execute(args []string) error {
 		team = target.Team()
 	}
 
-	found, err := team.PauseJob(pipelineRef, jobName)
+	found, err := team.PauseJob(pipelineRef, jobName, command.Comment)
 	if err != nil {
 		return err
 	}

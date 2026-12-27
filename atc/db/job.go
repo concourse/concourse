@@ -81,10 +81,11 @@ type Job interface {
 	Paused() bool
 	PausedBy() string
 	PausedAt() time.Time
+	PausedComment() string
 	// Returns true if the pipeline the job belongs to is paused
 	PipelineIsPaused() bool
 	PipelineIsArchived() bool
-	Pause(pausedBy string) error
+	Pause(pausedBy string, comment string) error
 	Unpause() error
 
 	ScheduleBuild(Build) (bool, error)
@@ -137,6 +138,7 @@ var jobsQuery = psql.Select(
 	"j.disable_reruns",
 	"j.paused_by",
 	"j.paused_at",
+	"j.paused_comment",
 	"p.paused",
 	"p.archived").
 	From("jobs j").
@@ -163,6 +165,7 @@ type job struct {
 	paused                bool
 	pausedBy              string
 	pausedAt              time.Time
+	pausedComment         string
 	pipelinePaused        bool
 	pipelineArchived      bool
 	public                bool
@@ -229,6 +232,7 @@ func (j *job) Name() string                     { return j.name }
 func (j *job) Paused() bool                     { return j.paused }
 func (j *job) PausedAt() time.Time              { return j.pausedAt }
 func (j *job) PausedBy() string                 { return j.pausedBy }
+func (j *job) PausedComment() string            { return j.pausedComment }
 func (j *job) PipelineIsPaused() bool           { return j.pipelinePaused }
 func (j *job) PipelineIsArchived() bool         { return j.pipelineArchived }
 func (j *job) Public() bool                     { return j.public }
@@ -459,21 +463,37 @@ func (j *job) Reload() (bool, error) {
 	return true, nil
 }
 
-func (j *job) Pause(pausedBy string) error {
-
-	_, err := psql.Update("jobs").
+// Pause pauses the job. A comment given for an already paused job replaces the
+// previous one, leaving who paused it and when untouched.
+func (j *job) Pause(pausedBy string, comment string) error {
+	result, err := psql.Update("jobs").
 		Set("paused", true).
 		Set("paused_at", sq.Expr("now()")).
 		Set("paused_by", pausedBy).
+		Set("paused_comment", sql.NullString{String: comment, Valid: comment != ""}).
 		Where(sq.Eq{"id": j.id, "paused": false}).
 		RunWith(j.conn).
 		Exec()
-
 	if err != nil {
 		return err
 	}
 
-	return nil
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if rowsAffected > 0 || comment == "" {
+		return nil
+	}
+
+	_, err = psql.Update("jobs").
+		Set("paused_comment", comment).
+		Where(sq.Eq{"id": j.id, "paused": true}).
+		RunWith(j.conn).
+		Exec()
+
+	return err
 }
 
 func (j *job) Unpause() error {
@@ -481,6 +501,7 @@ func (j *job) Unpause() error {
 		Set("paused", false).
 		Set("paused_by", nil).
 		Set("paused_at", nil).
+		Set("paused_comment", nil).
 		Where(sq.Eq{"id": j.id, "paused": true}).
 		RunWith(j.conn).
 		Exec()
@@ -1404,10 +1425,11 @@ func scanJob(j *job, row scannable) error {
 		pipelineInstanceVars sql.NullString
 		pausedBy             sql.NullString
 		pausedAt             sql.NullTime
+		pausedComment        sql.NullString
 	)
 
 	m := pgtype.NewMap()
-	err := row.Scan(&j.id, &j.name, &config, &j.paused, &j.public, &j.firstLoggedBuildID, &j.pipelineID, &j.pipelineName, &pipelineInstanceVars, &j.teamID, &j.teamName, &nonce, m.SQLScanner(&j.tags), &j.hasNewInputs, &j.scheduleRequestedTime, &j.maxInFlight, &j.disableManualTrigger, &j.disableReruns, &pausedBy, &pausedAt, &j.pipelinePaused, &j.pipelineArchived)
+	err := row.Scan(&j.id, &j.name, &config, &j.paused, &j.public, &j.firstLoggedBuildID, &j.pipelineID, &j.pipelineName, &pipelineInstanceVars, &j.teamID, &j.teamName, &nonce, m.SQLScanner(&j.tags), &j.hasNewInputs, &j.scheduleRequestedTime, &j.maxInFlight, &j.disableManualTrigger, &j.disableReruns, &pausedBy, &pausedAt, &pausedComment, &j.pipelinePaused, &j.pipelineArchived)
 	if err != nil {
 		return err
 	}
@@ -1434,6 +1456,9 @@ func scanJob(j *job, row scannable) error {
 	if pausedAt.Valid {
 		j.pausedAt = pausedAt.Time
 	}
+
+	// Valid is false when there is no comment, which leaves the empty string.
+	j.pausedComment = pausedComment.String
 
 	return nil
 }

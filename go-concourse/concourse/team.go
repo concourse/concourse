@@ -44,7 +44,7 @@ type Team interface {
 	ListJobs(pipelineRef atc.PipelineRef) ([]atc.Job, error)
 	ScheduleJob(pipelineRef atc.PipelineRef, jobName string) (bool, error)
 
-	PauseJob(pipelineRef atc.PipelineRef, jobName string) (bool, error)
+	PauseJob(pipelineRef atc.PipelineRef, jobName string, comment string) (bool, error)
 	UnpauseJob(pipelineRef atc.PipelineRef, jobName string) (bool, error)
 
 	ClearTaskCache(pipelineRef atc.PipelineRef, jobName string, stepName string, cachePath string) (int64, error)

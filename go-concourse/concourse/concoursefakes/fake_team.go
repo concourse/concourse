@@ -612,11 +612,12 @@ type FakeTeam struct {
 	orderingPipelinesWithinGroupReturnsOnCall map[int]struct {
 		result1 error
 	}
-	PauseJobStub        func(atc.PipelineRef, string) (bool, error)
+	PauseJobStub        func(atc.PipelineRef, string, string) (bool, error)
 	pauseJobMutex       sync.RWMutex
 	pauseJobArgsForCall []struct {
 		arg1 atc.PipelineRef
 		arg2 string
+		arg3 string
 	}
 	pauseJobReturns struct {
 		result1 bool
@@ -3625,19 +3626,20 @@ func (fake *FakeTeam) OrderingPipelinesWithinGroupReturnsOnCall(i int, result1 e
 	}{result1}
 }
 
-func (fake *FakeTeam) PauseJob(arg1 atc.PipelineRef, arg2 string) (bool, error) {
+func (fake *FakeTeam) PauseJob(arg1 atc.PipelineRef, arg2 string, arg3 string) (bool, error) {
 	fake.pauseJobMutex.Lock()
 	ret, specificReturn := fake.pauseJobReturnsOnCall[len(fake.pauseJobArgsForCall)]
 	fake.pauseJobArgsForCall = append(fake.pauseJobArgsForCall, struct {
 		arg1 atc.PipelineRef
 		arg2 string
-	}{arg1, arg2})
+		arg3 string
+	}{arg1, arg2, arg3})
 	stub := fake.PauseJobStub
 	fakeReturns := fake.pauseJobReturns
-	fake.recordInvocation("PauseJob", []interface{}{arg1, arg2})
+	fake.recordInvocation("PauseJob", []interface{}{arg1, arg2, arg3})
 	fake.pauseJobMutex.Unlock()
 	if stub != nil {
-		return stub(arg1, arg2)
+		return stub(arg1, arg2, arg3)
 	}
 	if specificReturn {
 		return ret.result1, ret.result2
@@ -3651,17 +3653,17 @@ func (fake *FakeTeam) PauseJobCallCount() int {
 	return len(fake.pauseJobArgsForCall)
 }
 
-func (fake *FakeTeam) PauseJobCalls(stub func(atc.PipelineRef, string) (bool, error)) {
+func (fake *FakeTeam) PauseJobCalls(stub func(atc.PipelineRef, string, string) (bool, error)) {
 	fake.pauseJobMutex.Lock()
 	defer fake.pauseJobMutex.Unlock()
 	fake.PauseJobStub = stub
 }
 
-func (fake *FakeTeam) PauseJobArgsForCall(i int) (atc.PipelineRef, string) {
+func (fake *FakeTeam) PauseJobArgsForCall(i int) (atc.PipelineRef, string, string) {
 	fake.pauseJobMutex.RLock()
 	defer fake.pauseJobMutex.RUnlock()
 	argsForCall := fake.pauseJobArgsForCall[i]
-	return argsForCall.arg1, argsForCall.arg2
+	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3
 }
 
 func (fake *FakeTeam) PauseJobReturns(result1 bool, result2 error) {
