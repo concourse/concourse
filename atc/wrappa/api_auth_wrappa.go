@@ -88,7 +88,8 @@ func (wrappa *APIAuthWrappa) Wrap(handlers rata.Handlers) rata.Handlers {
 			atc.ListDestroyingVolumes,
 			atc.ListDestroyingContainers,
 			atc.ReportWorkerContainers,
-			atc.ReportWorkerVolumes:
+			atc.ReportWorkerVolumes,
+			atc.GetMTLSCerts:
 			newHandler = auth.CheckSystemAccessHandler(handler, rejector)
 
 		// authenticated and has a role on at least one team
