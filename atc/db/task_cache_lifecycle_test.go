@@ -115,10 +115,10 @@ var _ = Describe("TaskCacheLifecycle", func() {
 		err := finishedBuild.Finish(db.BuildStatusSucceeded)
 		Expect(err).ToNot(HaveOccurred())
 
-		err = pausedScenario.Job("some-job-1").Pause("tester")
+		err = pausedScenario.Job("some-job-1").Pause("tester", "")
 		Expect(err).ToNot(HaveOccurred())
 
-		err = pausedScenario.Job("some-job-2").Pause("tester")
+		err = pausedScenario.Job("some-job-2").Pause("tester", "")
 		Expect(err).ToNot(HaveOccurred())
 
 		taskCache, err := taskCacheFactory.FindOrCreate(pausedScenario.Job("some-job-1").ID(), "some-step", "some-path", 0)

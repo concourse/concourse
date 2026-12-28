@@ -308,10 +308,11 @@ type FakeJob struct {
 		result1 []atc.JobOutput
 		result2 error
 	}
-	PauseStub        func(string) error
+	PauseStub        func(string, string) error
 	pauseMutex       sync.RWMutex
 	pauseArgsForCall []struct {
 		arg1 string
+		arg2 string
 	}
 	pauseReturns struct {
 		result1 error
@@ -347,6 +348,16 @@ type FakeJob struct {
 		result1 string
 	}
 	pausedByReturnsOnCall map[int]struct {
+		result1 string
+	}
+	PausedCommentStub        func() string
+	pausedCommentMutex       sync.RWMutex
+	pausedCommentArgsForCall []struct {
+	}
+	pausedCommentReturns struct {
+		result1 string
+	}
+	pausedCommentReturnsOnCall map[int]struct {
 		result1 string
 	}
 	PipelineStub        func() (db.Pipeline, bool, error)
@@ -1987,18 +1998,19 @@ func (fake *FakeJob) OutputsReturnsOnCall(i int, result1 []atc.JobOutput, result
 	}{result1, result2}
 }
 
-func (fake *FakeJob) Pause(arg1 string) error {
+func (fake *FakeJob) Pause(arg1 string, arg2 string) error {
 	fake.pauseMutex.Lock()
 	ret, specificReturn := fake.pauseReturnsOnCall[len(fake.pauseArgsForCall)]
 	fake.pauseArgsForCall = append(fake.pauseArgsForCall, struct {
 		arg1 string
-	}{arg1})
+		arg2 string
+	}{arg1, arg2})
 	stub := fake.PauseStub
 	fakeReturns := fake.pauseReturns
-	fake.recordInvocation("Pause", []interface{}{arg1})
+	fake.recordInvocation("Pause", []interface{}{arg1, arg2})
 	fake.pauseMutex.Unlock()
 	if stub != nil {
-		return stub(arg1)
+		return stub(arg1, arg2)
 	}
 	if specificReturn {
 		return ret.result1
@@ -2012,17 +2024,17 @@ func (fake *FakeJob) PauseCallCount() int {
 	return len(fake.pauseArgsForCall)
 }
 
-func (fake *FakeJob) PauseCalls(stub func(string) error) {
+func (fake *FakeJob) PauseCalls(stub func(string, string) error) {
 	fake.pauseMutex.Lock()
 	defer fake.pauseMutex.Unlock()
 	fake.PauseStub = stub
 }
 
-func (fake *FakeJob) PauseArgsForCall(i int) string {
+func (fake *FakeJob) PauseArgsForCall(i int) (string, string) {
 	fake.pauseMutex.RLock()
 	defer fake.pauseMutex.RUnlock()
 	argsForCall := fake.pauseArgsForCall[i]
-	return argsForCall.arg1
+	return argsForCall.arg1, argsForCall.arg2
 }
 
 func (fake *FakeJob) PauseReturns(result1 error) {
@@ -2203,6 +2215,59 @@ func (fake *FakeJob) PausedByReturnsOnCall(i int, result1 string) {
 		})
 	}
 	fake.pausedByReturnsOnCall[i] = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeJob) PausedComment() string {
+	fake.pausedCommentMutex.Lock()
+	ret, specificReturn := fake.pausedCommentReturnsOnCall[len(fake.pausedCommentArgsForCall)]
+	fake.pausedCommentArgsForCall = append(fake.pausedCommentArgsForCall, struct {
+	}{})
+	stub := fake.PausedCommentStub
+	fakeReturns := fake.pausedCommentReturns
+	fake.recordInvocation("PausedComment", []interface{}{})
+	fake.pausedCommentMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeJob) PausedCommentCallCount() int {
+	fake.pausedCommentMutex.RLock()
+	defer fake.pausedCommentMutex.RUnlock()
+	return len(fake.pausedCommentArgsForCall)
+}
+
+func (fake *FakeJob) PausedCommentCalls(stub func() string) {
+	fake.pausedCommentMutex.Lock()
+	defer fake.pausedCommentMutex.Unlock()
+	fake.PausedCommentStub = stub
+}
+
+func (fake *FakeJob) PausedCommentReturns(result1 string) {
+	fake.pausedCommentMutex.Lock()
+	defer fake.pausedCommentMutex.Unlock()
+	fake.PausedCommentStub = nil
+	fake.pausedCommentReturns = struct {
+		result1 string
+	}{result1}
+}
+
+func (fake *FakeJob) PausedCommentReturnsOnCall(i int, result1 string) {
+	fake.pausedCommentMutex.Lock()
+	defer fake.pausedCommentMutex.Unlock()
+	fake.PausedCommentStub = nil
+	if fake.pausedCommentReturnsOnCall == nil {
+		fake.pausedCommentReturnsOnCall = make(map[int]struct {
+			result1 string
+		})
+	}
+	fake.pausedCommentReturnsOnCall[i] = struct {
 		result1 string
 	}{result1}
 }

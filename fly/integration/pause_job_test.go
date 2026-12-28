@@ -60,6 +60,25 @@ var _ = Describe("Pause Job", func() {
 		})
 	})
 
+	Context("when a comment is given", func() {
+		BeforeEach(func() {
+			atcServer.AppendHandlers(
+				ghttp.CombineHandlers(
+					ghttp.VerifyRequest("PUT", apiPath, queryParams),
+					ghttp.VerifyJSONRepresenting(atc.PauseJobRequestBody{PauseComment: "broken upstream"}),
+					ghttp.RespondWith(http.StatusOK, nil),
+				),
+			)
+		})
+
+		It("sends it with the pause request", func() {
+			flyCmd = exec.Command(flyPath, "-t", targetName, "pause-job", "-j", fullJobName, "--comment", "broken upstream")
+			sess, err := gexec.Start(flyCmd, GinkgoWriter, GinkgoWriter)
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(sess).Should(gexec.Exit(0))
+		})
+	})
+
 	Context("user is NOT on the same team as the given pipeline/job's team", func() {
 		BeforeEach(func() {
 			atcServer.AppendHandlers(

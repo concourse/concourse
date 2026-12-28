@@ -198,6 +198,17 @@ var _ = Describe("JobFactory", func() {
 				Expect(visibleJobs[3].Outputs).To(BeNil())
 			})
 
+			It("returns the pause comment of a paused job", func() {
+				job, found, err := defaultPipeline.Job("some-job")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(found).To(BeTrue())
+				Expect(job.Pause("some-user", "broken deploy")).To(Succeed())
+
+				visibleJobs, err := jobFactory.VisibleJobs([]string{"default-team"})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(visibleJobs[0].PausedComment).To(Equal("broken deploy"))
+			})
+
 			It("returns next build, latest completed build, and transition build for each job", func() {
 				job, found, err := defaultPipeline.Job("some-job")
 				Expect(err).ToNot(HaveOccurred())
@@ -525,7 +536,7 @@ var _ = Describe("JobFactory", func() {
 				err = job1.RequestSchedule()
 				Expect(err).ToNot(HaveOccurred())
 
-				err = job1.Pause("")
+				err = job1.Pause("", "")
 				Expect(err).ToNot(HaveOccurred())
 			})
 

@@ -62,6 +62,7 @@ func Job(
 		DisableReruns:        job.DisableReruns(),
 		Paused:               job.Paused(),
 		PausedBy:             job.PausedBy(),
+		PausedComment:        job.PausedComment(),
 		FirstLoggedBuildID:   job.FirstLoggedBuildID(),
 		FinishedBuild:        presentedFinishedBuild,
 		NextBuild:            presentedNextBuild,
