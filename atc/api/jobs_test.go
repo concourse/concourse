@@ -344,6 +344,7 @@ var _ = Describe("Jobs API", func() {
 					BeforeEach(func() {
 						fakeJob.IDReturns(1)
 						fakeJob.PausedReturns(true)
+						fakeJob.PausedCommentReturns("some comment")
 						fakeJob.FirstLoggedBuildIDReturns(99)
 						fakeJob.PipelineIDReturns(1)
 						fakeJob.PipelineNameReturns("some-pipeline")
@@ -438,6 +439,7 @@ var _ = Describe("Jobs API", func() {
 							"pipeline_name": "some-pipeline",
 							"team_name": "some-team",
 							"paused": true,
+							"paused_comment": "some comment",
 							"first_logged_build_id": 99,
 							"next_build": {
 								"id": 3,

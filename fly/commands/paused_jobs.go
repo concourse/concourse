@@ -56,7 +56,7 @@ func (command *PausedJobsCommand) Execute([]string) error {
 }
 
 func (command *PausedJobsCommand) render(jobs []atc.Job) error {
-	headers := []string{"name", "paused", "paused_by", "paused_at"}
+	headers := []string{"name", "paused", "paused_by", "paused_at", "paused_comment"}
 	table := ui.Table{Headers: ui.TableRow{}}
 	for _, h := range headers {
 		table.Headers = append(table.Headers, ui.TableCell{Contents: h, Color: color.New(color.Bold)})
@@ -84,11 +84,19 @@ func (command *PausedJobsCommand) render(jobs []atc.Job) error {
 			pausedAtColumn.Contents = time.Unix(j.PausedAt, 0).String()
 		}
 
+		var pausedCommentColumn ui.TableCell
+		if j.PausedComment == "" {
+			pausedCommentColumn.Contents = "n/a"
+		} else {
+			pausedCommentColumn.Contents = j.PausedComment
+		}
+
 		row := ui.TableRow{}
 		row = append(row, ui.TableCell{Contents: j.Name})
 		row = append(row, pausedColumn)
 		row = append(row, pausedByColumn)
 		row = append(row, pausedAtColumn)
+		row = append(row, pausedCommentColumn)
 		table.Data = append(table.Data, row)
 	}
 
