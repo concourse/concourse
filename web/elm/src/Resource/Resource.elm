@@ -872,6 +872,11 @@ update msg ( model, effects ) =
             , effects ++ [ Focus (toHtmlID ResourceCommentTextarea) ]
             )
 
+        Click RenderLargeLogButton ->
+            updateOutput
+                Build.Output.Output.renderLargeLog
+                ( model, effects )
+
         Click (StepHeader id) ->
             updateOutput
                 (Build.Output.Output.handleStepTreeMsg <| StepTree.toggleStep id)

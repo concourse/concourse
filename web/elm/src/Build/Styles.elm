@@ -11,6 +11,8 @@ module Build.Styles exposing
     , imageSteps
     , initializationToggle
     , keyValuePairHeaderLabel
+    , largeLogAction
+    , largeLogNotice
     , metadataCell
     , metadataTable
     , retryTabList
@@ -277,6 +279,32 @@ changedStepTooltip =
 durationTooltip : List (Html.Attribute msg)
 durationTooltip =
     style "pointer-events" "none" :: Application.Styles.disableInteraction
+
+
+largeLogNotice : List (Html.Attribute msg)
+largeLogNotice =
+    [ style "display" "flex"
+    , style "flex-wrap" "wrap"
+    , style "align-items" "center"
+    , style "gap" "12px"
+    , style "padding" "10px"
+    , style "margin-bottom" "10px"
+    , style "background-color" Colors.frame
+    , style "color" Colors.white
+    ]
+
+
+largeLogAction : List (Html.Attribute msg)
+largeLogAction =
+    [ style "background" "transparent"
+    , style "border" <| "1px solid " ++ Colors.white
+    , style "color" Colors.white
+    , style "padding" "5px 10px"
+    , style "cursor" "pointer"
+    , style "font-family" "inherit"
+    , style "font-size" "inherit"
+    , style "text-decoration" "none"
+    ]
 
 
 errorLog : List (Html.Attribute msg)

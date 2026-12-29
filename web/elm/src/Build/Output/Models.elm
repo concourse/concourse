@@ -12,6 +12,9 @@ type alias OutputModel =
     , eventStreamUrlPath : Maybe String
     , highlight : Highlight
     , buildId : Maybe Concourse.JobBuildIdentifier
+    , id : Concourse.BuildId
+    , logSize : Int
+    , renderLargeLog : Bool
     }
 
 

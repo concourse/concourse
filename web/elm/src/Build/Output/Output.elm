@@ -3,7 +3,9 @@ module Build.Output.Output exposing
     , handleEnvelopes
     , handleStepTreeMsg
     , init
+    , largeLogThreshold
     , planAndResourcesFetched
+    , renderLargeLog
     , view
     )
 
@@ -20,17 +22,30 @@ import Build.StepTree.Models as StepTree
         , StepTreeModel
         )
 import Build.StepTree.StepTree
+import Build.Styles
 import Concourse
 import Concourse.BuildStatus
 import Dict
 import HoverState
 import Html exposing (Html)
-import Html.Attributes exposing (class)
+import Html.Attributes exposing (class, download, href)
+import Html.Events exposing (onClick)
 import Message.Effects exposing (Effect(..))
 import Message.Message exposing (DomID(..), Message(..))
 import Routes exposing (StepID)
 import Time
+import Url.Builder
 import Views.LoadingIndicator as LoadingIndicator
+
+
+largeLogThreshold : Int
+largeLogThreshold =
+    5 * 1000 * 1000
+
+
+isLogWithheld : OutputModel -> Bool
+isLogWithheld model =
+    not model.renderLargeLog && model.logSize > largeLogThreshold
 
 
 init : Routes.Highlight -> Concourse.Build -> ( OutputModel, List Effect )
@@ -62,16 +77,40 @@ init highlight build =
             , eventSourceOpened = False
             , highlight = highlight
             , buildId = buildId
+            , id = build.id
+            , logSize = 0
+            , renderLargeLog = False
             }
+    in
+    ( model, [ fetchPlan model ] )
 
-        fetch =
-            if build.job /= Nothing then
-                [ FetchBuildPlanAndResources build.id ]
+
+fetchPlan : OutputModel -> Effect
+fetchPlan model =
+    if model.buildId /= Nothing then
+        FetchBuildPlanAndResources model.id
+
+    else
+        FetchBuildPlan model.id
+
+
+renderLargeLog : OutputModel -> ( OutputModel, List Effect )
+renderLargeLog model =
+    ( { model
+        | steps = Nothing
+        , state =
+            if model.state == StepsLiveUpdating then
+                StepsLiveUpdating
 
             else
-                [ FetchBuildPlan build.id ]
-    in
-    ( model, fetch )
+                StepsLoading
+        , eventSourceOpened = False
+        , eventStreamUrlPath = Nothing
+        , logSize = 0
+        , renderLargeLog = True
+      }
+    , [ CloseBuildEventStream, fetchPlan model ]
+    )
 
 
 handleStepTreeMsg :
@@ -123,22 +162,60 @@ handleEnvelopes :
     -> OutputModel
     -> ( OutputModel, List Effect )
 handleEnvelopes envelopes model =
+    let
+        batchLogSize =
+            envelopes
+                |> List.filter (isFromCurrentStream model)
+                |> List.foldl (\{ data } size -> size + logLength data) 0
+
+        sized =
+            { model | logSize = model.logSize + batchLogSize }
+
+        updated =
+            if isLogWithheld sized && not (isLogWithheld model) then
+                discardLogs sized
+
+            else
+                sized
+    in
     envelopes
         |> List.reverse
-        |> List.foldr handleEnvelope ( model, [] )
+        |> List.foldr handleEnvelope ( updated, [] )
+
+
+logLength : BuildEvent -> Int
+logLength event =
+    case event of
+        Log _ output _ ->
+            String.length output
+
+        _ ->
+            0
+
+
+discardLogs : OutputModel -> OutputModel
+discardLogs model =
+    let
+        discard _ step =
+            { step | log = Ansi.Log.init Ansi.Log.Cooked, timestamps = Dict.empty }
+    in
+    { model | steps = Maybe.map (\st -> { st | steps = Dict.map discard st.steps }) model.steps }
+
+
+isFromCurrentStream : OutputModel -> BuildEventEnvelope -> Bool
+isFromCurrentStream model { url } =
+    model.eventStreamUrlPath
+        |> Maybe.map (\p -> String.endsWith p url)
+        |> Maybe.withDefault False
 
 
 handleEnvelope :
     BuildEventEnvelope
     -> ( OutputModel, List Effect )
     -> ( OutputModel, List Effect )
-handleEnvelope { url, data } ( model, effects ) =
-    if
-        model.eventStreamUrlPath
-            |> Maybe.map (\p -> String.endsWith p url)
-            |> Maybe.withDefault False
-    then
-        handleEvent data ( model, effects )
+handleEnvelope envelope ( model, effects ) =
+    if isFromCurrentStream model envelope then
+        handleEvent envelope.data ( model, effects )
 
     else
         ( model, effects )
@@ -156,27 +233,27 @@ handleEvent event ( model, effects ) =
             )
 
         Log origin output time ->
-            ( updateStep origin.id (setRunning << appendStepLog output time) model
+            ( appendLog origin.id output time model
             , effects
             )
 
         WaitingForWorker origin time ->
-            ( updateStep origin.id (setRunning << appendStepLog "\u{001B}[1mno suitable workers found, waiting for worker...\u{001B}[0m\n" time) model
+            ( appendLog origin.id "\u{001B}[1mno suitable workers found, waiting for worker...\u{001B}[0m\n" time model
             , effects
             )
 
         SelectedWorker origin output time ->
-            ( updateStep origin.id (setRunning << appendStepLog ("\u{001B}[1mselected worker: \u{001B}[0m" ++ output ++ "\n") time) model
+            ( appendLog origin.id ("\u{001B}[1mselected worker: \u{001B}[0m" ++ output ++ "\n") time model
             , effects
             )
 
         StreamingVolume origin volume src time ->
-            ( updateStep origin.id (setRunning << appendStepLog ("\u{001B}[1mstreaming volume \u{001B}[0m" ++ volume ++ " \u{001B}[1mfrom\u{001B}[0m " ++ src ++ "\n") time) model
+            ( appendLog origin.id ("\u{001B}[1mstreaming volume \u{001B}[0m" ++ volume ++ " \u{001B}[1mfrom\u{001B}[0m " ++ src ++ "\n") time model
             , effects
             )
 
         WaitingForStreamedVolume origin volume time ->
-            ( updateStep origin.id (setRunning << appendStepLog ("\u{001B}[1mwaiting for volume \u{001B}[0m" ++ volume ++ " \u{001B}[1mto be streamed by another step\u{001B}[0m\n") time) model
+            ( appendLog origin.id ("\u{001B}[1mwaiting for volume \u{001B}[0m" ++ volume ++ " \u{001B}[1mto be streamed by another step\u{001B}[0m\n") time model
             , effects
             )
 
@@ -299,6 +376,15 @@ updateStep id update model =
     { model | steps = Maybe.map (StepTree.updateAt id update) model.steps }
 
 
+appendLog : StepID -> String -> Maybe Time.Posix -> OutputModel -> OutputModel
+appendLog id output mtime model =
+    if isLogWithheld model then
+        updateStep id setRunning model
+
+    else
+        updateStep id (setRunning << appendStepLog output mtime) model
+
+
 setRunning : Step -> Step
 setRunning =
     setStepState StepStateRunning
@@ -401,8 +487,42 @@ view :
     { timeZone : Time.Zone, hovered : HoverState.HoverState }
     -> OutputModel
     -> Html Message
-view session { steps, state } =
-    Html.div [ class "steps" ] [ viewStepTree session steps state ]
+view session ({ steps, state } as model) =
+    Html.div [ class "steps" ]
+        (if isLogWithheld model then
+            [ viewLargeLogNotice model.id, viewStepTree session steps state ]
+
+         else
+            [ viewStepTree session steps state ]
+        )
+
+
+viewLargeLogNotice : Concourse.BuildId -> Html Message
+viewLargeLogNotice id =
+    let
+        rawLogUrl =
+            Endpoints.BuildEventStream
+                |> Endpoints.Build id
+                |> Endpoints.toString [ Url.Builder.string "format" "text" ]
+    in
+    Html.div
+        (class "large-log-notice" :: Build.Styles.largeLogNotice)
+        [ Html.span []
+            [ Html.text <|
+                "This build log is larger than "
+                    ++ String.fromInt (largeLogThreshold // 1000000)
+                    ++ " MB, so it has not been rendered."
+            ]
+        , Html.a
+            (href rawLogUrl
+                :: download ("build-" ++ String.fromInt id ++ ".log")
+                :: Build.Styles.largeLogAction
+            )
+            [ Html.text "download raw log" ]
+        , Html.button
+            (onClick (Click RenderLargeLogButton) :: Build.Styles.largeLogAction)
+            [ Html.text "render anyway" ]
+        ]
 
 
 viewStepTree :
