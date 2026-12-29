@@ -2,12 +2,15 @@ package buildserver
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc/db"
+	"github.com/concourse/concourse/v8/atc/event"
 	"github.com/vito/go-sse/sse"
 )
 
@@ -18,6 +21,11 @@ const (
 
 func NewEventHandler(logger lager.Logger, build db.BuildForAPI) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("format") == "text" {
+			writeTextLog(logger, build, w)
+			return
+		}
+
 		var eventID uint = 0
 
 		// Parse Last-Event-ID header
@@ -84,6 +92,80 @@ func NewEventHandler(logger lager.Logger, build db.BuildForAPI) http.Handler {
 			eventID++
 		}
 	})
+}
+
+func writeTextLog(logger lager.Logger, build db.BuildForAPI, w http.ResponseWriter) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		logger.Error("streaming-not-supported", nil)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	events, err := build.Events(0)
+	if err != nil {
+		logger.Error("failed-to-get-build-events", err, lager.Data{"build-id": build.ID()})
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	defer db.Close(events)
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="build-%d.log"`, build.ID()))
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	for {
+		ev, err := events.Next()
+		if err == db.ErrEndOfBuildEventStream {
+			return
+		}
+
+		if err == nil && ev.Data == nil {
+			err = errors.New("build event stream closed unexpectedly")
+		}
+
+		var text string
+		if err == nil {
+			text, err = eventText(ev)
+		}
+
+		if err != nil {
+			logger.Error("failed-to-get-next-build-event", err, lager.Data{"build-id": build.ID()})
+			_, _ = io.WriteString(w, "\nlog download interrupted\n")
+			return
+		}
+
+		if text == "" {
+			continue
+		}
+
+		if _, err := io.WriteString(w, text); err != nil {
+			logger.Info("failed-to-write-log", lager.Data{"error": err.Error()})
+			return
+		}
+
+		flusher.Flush()
+	}
+}
+
+func eventText(ev event.Envelope) (string, error) {
+	var data struct {
+		Payload string `json:"payload"`
+		Message string `json:"message"`
+	}
+
+	switch ev.Event {
+	case event.EventTypeLog:
+		err := json.Unmarshal(*ev.Data, &data)
+		return data.Payload, err
+	case event.EventTypeError:
+		err := json.Unmarshal(*ev.Data, &data)
+		return data.Message + "\n", err
+	default:
+		return "", nil
+	}
 }
 
 type eventWriter struct {
