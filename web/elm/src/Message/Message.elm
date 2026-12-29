@@ -63,6 +63,7 @@ type DomID
     | ToggleBuildCommentButton
     | TriggerBuildButton
     | AbortBuildButton
+    | RenderLargeLogButton
     | RerunBuildButton
     | JobName
     | JobBuildLink Concourse.BuildName

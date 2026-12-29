@@ -446,6 +446,11 @@ update msg ( model, effects ) =
         Click AbortBuildButton ->
             ( model, DoAbortBuild model.id :: effects )
 
+        Click RenderLargeLogButton ->
+            updateOutput
+                Build.Output.Output.renderLargeLog
+                ( model, effects )
+
         Click (StepHeader id) ->
             updateOutput
                 (Build.Output.Output.handleStepTreeMsg <| StepTree.toggleStep id)

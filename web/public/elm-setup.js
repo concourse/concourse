@@ -304,10 +304,12 @@ app.ports.openEventStream.subscribe(function(config) {
   });
   let closeFunc = function() {
     es.close();
+    clearInterval(flushInterval);
+    buffer = [];
     app.ports.closeEventStream.unsubscribe(closeFunc);
   }
   app.ports.closeEventStream.subscribe(closeFunc);
-  setInterval(flush, 200);
+  const flushInterval = setInterval(flush, 200);
 });
 
 app.ports.checkIsVisible.subscribe(function(id) {

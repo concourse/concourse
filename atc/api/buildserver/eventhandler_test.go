@@ -11,6 +11,7 @@ import (
 	. "github.com/concourse/concourse/v8/atc/testhelpers"
 
 	"code.cloudfoundry.org/lager/v3/lagertest"
+	"github.com/concourse/concourse/v8/atc"
 	. "github.com/concourse/concourse/v8/atc/api/buildserver"
 	"github.com/concourse/concourse/v8/atc/db"
 	"github.com/concourse/concourse/v8/atc/db/dbfakes"
@@ -265,6 +266,103 @@ var _ = Describe("Handler", func() {
 					err := response.Body.Close()
 					Expect(err).NotTo(HaveOccurred())
 					Eventually(fakeEventSource.CloseCallCount, 30*time.Second).Should(Equal(1))
+				})
+			})
+		})
+
+		Context("when the plain text log is requested", func() {
+			var fakeEventSource *dbfakes.FakeEventSource
+
+			envelope := func(eventType atc.EventType, payload string) event.Envelope {
+				msg := json.RawMessage(payload)
+				return event.Envelope{Data: &msg, Event: eventType}
+			}
+
+			returning := func(end error, envelopes ...event.Envelope) {
+				fakeEventSource.NextStub = func() (event.Envelope, error) {
+					if len(envelopes) == 0 {
+						return event.Envelope{}, end
+					}
+
+					next := envelopes[0]
+					envelopes = envelopes[1:]
+					return next, nil
+				}
+			}
+
+			readBody := func() string {
+				body, err := io.ReadAll(response.Body)
+				Expect(err).NotTo(HaveOccurred())
+				return string(body)
+			}
+
+			BeforeEach(func() {
+				request.URL.RawQuery = "format=text"
+
+				build.IDReturns(128)
+				fakeEventSource = new(dbfakes.FakeEventSource)
+				build.EventsReturns(fakeEventSource, nil)
+
+				returning(db.ErrEndOfBuildEventStream,
+					envelope(event.EventTypeStatus, `{"status":"started"}`),
+					envelope(event.EventTypeLog, `{"payload":"hello "}`),
+					envelope(event.EventTypeLog, `{"payload":"world\n"}`),
+					envelope(event.EventTypeError, `{"message":"no workers"}`),
+				)
+			})
+
+			JustBeforeEach(func() {
+				var err error
+				response, err = (&http.Client{Timeout: 10 * time.Second}).Do(request)
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("returns the log and error messages as plain text", func() {
+				Expect(response.StatusCode).To(Equal(http.StatusOK))
+				Expect(readBody()).To(Equal("hello world\nno workers\n"))
+			})
+
+			It("is served as a download", func() {
+				Expect(response).To(IncludeHeaderEntries(map[string]string{
+					"Content-Type":           "text/plain; charset=utf-8",
+					"Content-Disposition":    `attachment; filename="build-128.log"`,
+					"X-Content-Type-Options": "nosniff",
+				}))
+			})
+
+			It("reads the events from the start and closes the source", func() {
+				readBody()
+				Expect(build.EventsArgsForCall(0)).To(BeZero())
+				Eventually(fakeEventSource.CloseCallCount).Should(Equal(1))
+			})
+
+			Context("when reading an event fails", func() {
+				BeforeEach(func() {
+					returning(errors.New("nope"), envelope(event.EventTypeLog, `{"payload":"partial"}`))
+				})
+
+				It("says the download was interrupted", func() {
+					Expect(readBody()).To(Equal("partial\nlog download interrupted\n"))
+				})
+			})
+
+			Context("when the source closes without an error", func() {
+				BeforeEach(func() {
+					returning(nil, envelope(event.EventTypeLog, `{"payload":"partial"}`))
+				})
+
+				It("says the download was interrupted", func() {
+					Expect(readBody()).To(Equal("partial\nlog download interrupted\n"))
+				})
+			})
+
+			Context("when subscribing to the build fails", func() {
+				BeforeEach(func() {
+					build.EventsReturns(nil, errors.New("nope"))
+				})
+
+				It("returns 500", func() {
+					Expect(response.StatusCode).To(Equal(http.StatusInternalServerError))
 				})
 			})
 		})
