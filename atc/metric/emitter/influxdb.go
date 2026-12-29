@@ -26,6 +26,10 @@ type InfluxDBConfig struct {
 	Username string `long:"influxdb-username" description:"InfluxDB server username."`
 	Password string `long:"influxdb-password" description:"InfluxDB server password."`
 
+	Org         string `long:"influxdb-org" description:"InfluxDB v2/Cloud organization to write points to."`
+	Bucket      string `long:"influxdb-bucket" description:"InfluxDB v2/Cloud bucket to write points to."`
+	AccessToken string `long:"influxdb-access-token" description:"InfluxDB v2/Cloud API access token."`
+
 	InsecureSkipVerify bool `long:"influxdb-insecure-skip-verify" description:"Skip SSL verification when emitting to InfluxDB."`
 
 	BatchSize     uint32        `long:"influxdb-batch-size" default:"5000" description:"Number of points to batch together when emitting to InfluxDB."`
@@ -47,6 +51,10 @@ func (config *InfluxDBConfig) Description() string { return "InfluxDB" }
 func (config *InfluxDBConfig) IsConfigured() bool  { return config.URL != "" }
 
 func (config *InfluxDBConfig) NewEmitter(_ map[string]string) (metric.Emitter, error) {
+	if config.AccessToken != "" || config.Org != "" || config.Bucket != "" {
+		return newInfluxDBV2Emitter(config), nil
+	}
+
 	client, err := influxclient.NewHTTPClient(influxclient.HTTPConfig{
 		Addr:               config.URL,
 		Username:           config.Username,
