@@ -1,7 +1,6 @@
 package emitter
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"time"
@@ -9,13 +8,12 @@ import (
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc/metric"
 
-	influxclient "github.com/influxdata/influxdb-client-go/v2"
+	influxclient "github.com/influxdata/influxdb1-client/v2"
 )
 
 type InfluxDBEmitter struct {
-	Client        InfluxDBClient
-	Org           string
-	Bucket        string
+	Client        influxclient.Client
+	Database      string
 	BatchSize     int
 	BatchDuration time.Duration
 }
@@ -23,13 +21,19 @@ type InfluxDBEmitter struct {
 type InfluxDBConfig struct {
 	URL string `long:"influxdb-url" description:"InfluxDB server address to emit points to."`
 
-	Org    string `long:"influxdb-org" description:"InfluxDB organization to write points to."`
-	Bucket string `long:"influxdb-bucket" description:"InfluxDB bucket to write points to."`
+	Database string `long:"influxdb-database" description:"InfluxDB database to write points to."`
 
-	AccessToken string `long:"influxdb-access-token" description:"InfluxDB access token."`
+	Username string `long:"influxdb-username" description:"InfluxDB server username."`
+	Password string `long:"influxdb-password" description:"InfluxDB server password."`
 
-	BatchSize     uint32        `long:"influxdb-batch-size" default:"2000" description:"Number of points to batch together when emitting to InfluxDB."`
-	BatchDuration time.Duration `long:"influxdb-batch-duration" default:"30s" description:"The duration to wait before emitting a batch of points to InfluxDB, disregarding influxdb-batch-size."`
+	Org         string `long:"influxdb-org" description:"InfluxDB v2/Cloud organization to write points to."`
+	Bucket      string `long:"influxdb-bucket" description:"InfluxDB v2/Cloud bucket to write points to."`
+	AccessToken string `long:"influxdb-access-token" description:"InfluxDB v2/Cloud API access token."`
+
+	InsecureSkipVerify bool `long:"influxdb-insecure-skip-verify" description:"Skip SSL verification when emitting to InfluxDB."`
+
+	BatchSize     uint32        `long:"influxdb-batch-size" default:"5000" description:"Number of points to batch together when emitting to InfluxDB."`
+	BatchDuration time.Duration `long:"influxdb-batch-duration" default:"300s" description:"The duration to wait before emitting a batch of points to InfluxDB, disregarding influxdb-batch-size."`
 }
 
 var (
@@ -47,18 +51,24 @@ func (config *InfluxDBConfig) Description() string { return "InfluxDB" }
 func (config *InfluxDBConfig) IsConfigured() bool  { return config.URL != "" }
 
 func (config *InfluxDBConfig) NewEmitter(_ map[string]string) (metric.Emitter, error) {
-	opts := influxclient.DefaultOptions()
-	opts.SetApplicationName("concourse")
-	opts.SetBatchSize(uint(config.BatchSize))
-	opts.SetFlushInterval(uint(config.BatchDuration / time.Millisecond))
-	opts.SetMaxRetryTime(uint(time.Minute / time.Millisecond))
+	if config.AccessToken != "" || config.Org != "" || config.Bucket != "" {
+		return newInfluxDBV2Emitter(config), nil
+	}
 
-	client := influxclient.NewClientWithOptions(config.URL, config.AccessToken, opts)
+	client, err := influxclient.NewHTTPClient(influxclient.HTTPConfig{
+		Addr:               config.URL,
+		Username:           config.Username,
+		Password:           config.Password,
+		InsecureSkipVerify: config.InsecureSkipVerify,
+		Timeout:            time.Minute,
+	})
+	if err != nil {
+		return &InfluxDBEmitter{}, err
+	}
 
 	return &InfluxDBEmitter{
 		Client:        client,
-		Org:           config.Org,
-		Bucket:        config.Bucket,
+		Database:      config.Database,
 		BatchSize:     int(config.BatchSize),
 		BatchDuration: config.BatchDuration,
 	}, nil
@@ -69,9 +79,13 @@ func emitBatch(emitter *InfluxDBEmitter, logger lager.Logger, events []metric.Ev
 	logger.Debug("influxdb-emit-batch", lager.Data{
 		"size": len(events),
 	})
-
-	writeAPI := emitter.Client.WriteAPIBlocking(emitter.Org, emitter.Bucket)
-	writeAPI.EnableBatching()
+	bp, err := influxclient.NewBatchPoints(influxclient.BatchPointsConfig{
+		Database: emitter.Database,
+	})
+	if err != nil {
+		logger.Error("failed-to-construct-batch-points", err)
+		return
+	}
 
 	for _, event := range events {
 		tags := map[string]string{
@@ -80,7 +94,7 @@ func emitBatch(emitter *InfluxDBEmitter, logger lager.Logger, events []metric.Ev
 
 		maps.Copy(tags, event.Attributes)
 
-		point := influxclient.NewPoint(
+		point, err := influxclient.NewPoint(
 			event.Name,
 			tags,
 			map[string]any{
@@ -88,19 +102,19 @@ func emitBatch(emitter *InfluxDBEmitter, logger lager.Logger, events []metric.Ev
 			},
 			event.Time,
 		)
-
-		err := writeAPI.WritePoint(context.Background(), point)
 		if err != nil {
-			logger.Error("failed-to-add-point-to-batch",
-				fmt.Errorf("%w: %v", metric.ErrFailedToEmit, err))
+			logger.Error("failed-to-construct-point", err)
 			continue
 		}
+
+		bp.AddPoint(point)
 	}
 
-	err := writeAPI.Flush(context.Background())
+	err = emitter.Client.Write(bp)
 	if err != nil {
 		logger.Error("failed-to-send-points",
 			fmt.Errorf("%w: %v", metric.ErrFailedToEmit, err))
+		return
 	}
 }
 
