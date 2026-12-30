@@ -70,7 +70,7 @@ func (req forwardWorkerRequest) Handle(ctx context.Context, state ConnState, cha
 	}
 
 	worker.GardenAddr = fmt.Sprintf("%s:%d", req.server.forwardHost, gardenForward.BoundPort)
-	worker.BaggageclaimURL = fmt.Sprintf("http://%s:%d", req.server.forwardHost, baggageclaimForward.BoundPort)
+	worker.BaggageclaimURL = fmt.Sprintf("https://%s:%d", req.server.forwardHost, baggageclaimForward.BoundPort)
 
 	heartbeater := tsa.NewHeartbeater(
 		clock.NewClock(),
