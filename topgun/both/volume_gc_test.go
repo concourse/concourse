@@ -96,7 +96,7 @@ var _ = Describe("Garbage-collecting volumes", func() {
 			}, 10*time.Minute, time.Second).Should(BeZero())
 
 			By("having removed the volumes from the worker")
-			volumes, err := WorkerBaggageclaimClient.ListVolumes(context.Background(), nil)
+			volumes, err := WorkerBaggageclaimClient().ListVolumes(context.Background(), nil)
 			Expect(err).ToNot(HaveOccurred())
 
 			existingHandles = []string{}
@@ -174,7 +174,7 @@ var _ = Describe("Garbage-collecting volumes", func() {
 			}, 10*time.Minute, time.Second).Should(BeZero())
 
 			By("having removed the volumes from the worker")
-			volumes, err := WorkerBaggageclaimClient.ListVolumes(context.Background(), nil)
+			volumes, err := WorkerBaggageclaimClient().ListVolumes(context.Background(), nil)
 			Expect(err).ToNot(HaveOccurred())
 
 			existingHandles := []string{}

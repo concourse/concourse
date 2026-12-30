@@ -2,9 +2,11 @@ package common
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,10 +26,13 @@ import (
 	sq "github.com/Masterminds/squirrel"
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	bclient "github.com/concourse/concourse/v8/worker/baggageclaim/client"
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/oauth2"
 
 	"github.com/concourse/concourse/v8/go-concourse/concourse"
+	"github.com/concourse/concourse/v8/mtls"
 	. "github.com/concourse/concourse/v8/topgun"
+	"github.com/concourse/concourse/v8/tsa"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/gexec"
@@ -50,8 +55,8 @@ var (
 	AtcUsername    string
 	AtcPassword    string
 
-	WorkerGardenClient       gclient.Client
-	WorkerBaggageclaimClient baggageclaim.Client
+	WorkerGardenClient    gclient.Client
+	workerBaggageclaimURL string
 
 	concourseReleaseVersion, bpmReleaseVersion, postgresReleaseVersion string
 	vaultReleaseVersion, credhubReleaseVersion, uaaReleaseVersion      string
@@ -178,6 +183,10 @@ type BoshInstance struct {
 	IP    string
 }
 
+func varsStorePath() string {
+	return filepath.Join(tmp, DeploymentName+"-vars.yml")
+}
+
 func StartDeploy(manifest string, args ...string) *gexec.Session {
 	GinkgoHelper()
 	WaitForDeploymentAndCompileLocks()
@@ -190,7 +199,7 @@ func StartDeploy(manifest string, args ...string) *gexec.Session {
 	return SpawnBosh(
 		append([]string{
 			"deploy", manifest,
-			"--vars-store", filepath.Join(tmp, DeploymentName+"-vars.yml"),
+			"--vars-store", varsStorePath(),
 			"-v", "suite='" + modifiedSuiteName + "'",
 			"-v", "deployment_name='" + DeploymentName + "'",
 			"-v", "concourse_release_version='" + concourseReleaseVersion + "'",
@@ -229,6 +238,7 @@ func Deploy(manifest string, args ...string) {
 
 	instances, jobInstances = LoadJobInstances()
 
+	workerBaggageclaimURL = ""
 	webInstance = JobInstance("web")
 	if webInstance != nil {
 		AtcExternalURL = fmt.Sprintf("http://%s:8080", webInstance.IP)
@@ -240,10 +250,9 @@ func Deploy(manifest string, args ...string) {
 		if len(workers) > 0 {
 			worker := workers[0]
 			WorkerGardenClient = gclient.New(gconn.New("tcp", worker["garden address"]))
-			WorkerBaggageclaimClient = bclient.NewWithHTTPClient(worker["baggageclaim url"], http.DefaultClient)
+			workerBaggageclaimURL = worker["baggageclaim url"]
 		} else {
 			WorkerGardenClient = nil
-			WorkerBaggageclaimClient = nil
 		}
 	}
 
@@ -328,6 +337,43 @@ func Bosh(argv ...string) *gexec.Session {
 func SpawnBosh(argv ...string) *gexec.Session {
 	GinkgoHelper()
 	return Start(nil, "bosh", append([]string{"-n", "-d", DeploymentName}, argv...)...)
+}
+
+func WorkerBaggageclaimClient() baggageclaim.Client {
+	GinkgoHelper()
+	Expect(workerBaggageclaimURL).To(HavePrefix("https://"), "expected a worker with an HTTPS Baggageclaim URL")
+
+	// Fetch mTLS credentials through the same SSH gateway as the deployed worker.
+	data, err := os.ReadFile(varsStorePath())
+	Expect(err).NotTo(HaveOccurred())
+	var vars struct {
+		WorkerKey struct {
+			PrivateKey string `json:"private_key"`
+		} `json:"worker_key"`
+		TSAHostKey struct {
+			PublicKey string `json:"public_key"`
+		} `json:"tsa_host_key"`
+	}
+	Expect(yaml.Unmarshal(data, &vars)).To(Succeed())
+
+	workerKey, err := ssh.ParseRawPrivateKey([]byte(vars.WorkerKey.PrivateKey))
+	Expect(err).NotTo(HaveOccurred(), "parsing worker_key.private_key")
+	hostKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(vars.TSAHostKey.PublicKey))
+	Expect(err).NotTo(HaveOccurred(), "parsing tsa_host_key.public_key")
+
+	gateway := tsa.Client{
+		Hosts:      []string{net.JoinHostPort(webInstance.IP, "2222")},
+		HostKeys:   []ssh.PublicKey{hostKey},
+		PrivateKey: workerKey,
+	}
+	client, server, roots, err := gateway.GetMTLSCerts(context.Background())
+	Expect(err).NotTo(HaveOccurred(), "fetching Baggageclaim mTLS certificates from TSA")
+
+	store := mtls.NewCertStore()
+	store.Set(client, server, roots)
+	return bclient.NewWithHTTPClient(workerBaggageclaimURL, &http.Client{
+		Transport: mtls.NewClientTransport(store, nil, 0),
+	})
 }
 
 func ConcourseClient() concourse.Client {
