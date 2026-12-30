@@ -20,20 +20,36 @@ type FakeCertStore struct {
 	deleteExpiredCertsReturnsOnCall map[int]struct {
 		result1 error
 	}
-	GetCertsStub        func() ([]tls.Certificate, []tls.Certificate, *x509.CertPool, error)
+	GetCertsStub        func() (tls.Certificate, tls.Certificate, *x509.CertPool, error)
 	getCertsMutex       sync.RWMutex
 	getCertsArgsForCall []struct {
 	}
 	getCertsReturns struct {
-		result1 []tls.Certificate
-		result2 []tls.Certificate
+		result1 tls.Certificate
+		result2 tls.Certificate
 		result3 *x509.CertPool
 		result4 error
 	}
 	getCertsReturnsOnCall map[int]struct {
-		result1 []tls.Certificate
-		result2 []tls.Certificate
+		result1 tls.Certificate
+		result2 tls.Certificate
 		result3 *x509.CertPool
+		result4 error
+	}
+	GetCertsWithCAsStub        func() (tls.Certificate, tls.Certificate, []*x509.Certificate, error)
+	getCertsWithCAsMutex       sync.RWMutex
+	getCertsWithCAsArgsForCall []struct {
+	}
+	getCertsWithCAsReturns struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 []*x509.Certificate
+		result4 error
+	}
+	getCertsWithCAsReturnsOnCall map[int]struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 []*x509.Certificate
 		result4 error
 	}
 	RotateCertsStub        func() error
@@ -103,7 +119,7 @@ func (fake *FakeCertStore) DeleteExpiredCertsReturnsOnCall(i int, result1 error)
 	}{result1}
 }
 
-func (fake *FakeCertStore) GetCerts() ([]tls.Certificate, []tls.Certificate, *x509.CertPool, error) {
+func (fake *FakeCertStore) GetCerts() (tls.Certificate, tls.Certificate, *x509.CertPool, error) {
 	fake.getCertsMutex.Lock()
 	ret, specificReturn := fake.getCertsReturnsOnCall[len(fake.getCertsArgsForCall)]
 	fake.getCertsArgsForCall = append(fake.getCertsArgsForCall, struct {
@@ -127,40 +143,102 @@ func (fake *FakeCertStore) GetCertsCallCount() int {
 	return len(fake.getCertsArgsForCall)
 }
 
-func (fake *FakeCertStore) GetCertsCalls(stub func() ([]tls.Certificate, []tls.Certificate, *x509.CertPool, error)) {
+func (fake *FakeCertStore) GetCertsCalls(stub func() (tls.Certificate, tls.Certificate, *x509.CertPool, error)) {
 	fake.getCertsMutex.Lock()
 	defer fake.getCertsMutex.Unlock()
 	fake.GetCertsStub = stub
 }
 
-func (fake *FakeCertStore) GetCertsReturns(result1 []tls.Certificate, result2 []tls.Certificate, result3 *x509.CertPool, result4 error) {
+func (fake *FakeCertStore) GetCertsReturns(result1 tls.Certificate, result2 tls.Certificate, result3 *x509.CertPool, result4 error) {
 	fake.getCertsMutex.Lock()
 	defer fake.getCertsMutex.Unlock()
 	fake.GetCertsStub = nil
 	fake.getCertsReturns = struct {
-		result1 []tls.Certificate
-		result2 []tls.Certificate
+		result1 tls.Certificate
+		result2 tls.Certificate
 		result3 *x509.CertPool
 		result4 error
 	}{result1, result2, result3, result4}
 }
 
-func (fake *FakeCertStore) GetCertsReturnsOnCall(i int, result1 []tls.Certificate, result2 []tls.Certificate, result3 *x509.CertPool, result4 error) {
+func (fake *FakeCertStore) GetCertsReturnsOnCall(i int, result1 tls.Certificate, result2 tls.Certificate, result3 *x509.CertPool, result4 error) {
 	fake.getCertsMutex.Lock()
 	defer fake.getCertsMutex.Unlock()
 	fake.GetCertsStub = nil
 	if fake.getCertsReturnsOnCall == nil {
 		fake.getCertsReturnsOnCall = make(map[int]struct {
-			result1 []tls.Certificate
-			result2 []tls.Certificate
+			result1 tls.Certificate
+			result2 tls.Certificate
 			result3 *x509.CertPool
 			result4 error
 		})
 	}
 	fake.getCertsReturnsOnCall[i] = struct {
-		result1 []tls.Certificate
-		result2 []tls.Certificate
+		result1 tls.Certificate
+		result2 tls.Certificate
 		result3 *x509.CertPool
+		result4 error
+	}{result1, result2, result3, result4}
+}
+
+func (fake *FakeCertStore) GetCertsWithCAs() (tls.Certificate, tls.Certificate, []*x509.Certificate, error) {
+	fake.getCertsWithCAsMutex.Lock()
+	ret, specificReturn := fake.getCertsWithCAsReturnsOnCall[len(fake.getCertsWithCAsArgsForCall)]
+	fake.getCertsWithCAsArgsForCall = append(fake.getCertsWithCAsArgsForCall, struct {
+	}{})
+	stub := fake.GetCertsWithCAsStub
+	fakeReturns := fake.getCertsWithCAsReturns
+	fake.recordInvocation("GetCertsWithCAs", []interface{}{})
+	fake.getCertsWithCAsMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1, ret.result2, ret.result3, ret.result4
+	}
+	return fakeReturns.result1, fakeReturns.result2, fakeReturns.result3, fakeReturns.result4
+}
+
+func (fake *FakeCertStore) GetCertsWithCAsCallCount() int {
+	fake.getCertsWithCAsMutex.RLock()
+	defer fake.getCertsWithCAsMutex.RUnlock()
+	return len(fake.getCertsWithCAsArgsForCall)
+}
+
+func (fake *FakeCertStore) GetCertsWithCAsCalls(stub func() (tls.Certificate, tls.Certificate, []*x509.Certificate, error)) {
+	fake.getCertsWithCAsMutex.Lock()
+	defer fake.getCertsWithCAsMutex.Unlock()
+	fake.GetCertsWithCAsStub = stub
+}
+
+func (fake *FakeCertStore) GetCertsWithCAsReturns(result1 tls.Certificate, result2 tls.Certificate, result3 []*x509.Certificate, result4 error) {
+	fake.getCertsWithCAsMutex.Lock()
+	defer fake.getCertsWithCAsMutex.Unlock()
+	fake.GetCertsWithCAsStub = nil
+	fake.getCertsWithCAsReturns = struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 []*x509.Certificate
+		result4 error
+	}{result1, result2, result3, result4}
+}
+
+func (fake *FakeCertStore) GetCertsWithCAsReturnsOnCall(i int, result1 tls.Certificate, result2 tls.Certificate, result3 []*x509.Certificate, result4 error) {
+	fake.getCertsWithCAsMutex.Lock()
+	defer fake.getCertsWithCAsMutex.Unlock()
+	fake.GetCertsWithCAsStub = nil
+	if fake.getCertsWithCAsReturnsOnCall == nil {
+		fake.getCertsWithCAsReturnsOnCall = make(map[int]struct {
+			result1 tls.Certificate
+			result2 tls.Certificate
+			result3 []*x509.Certificate
+			result4 error
+		})
+	}
+	fake.getCertsWithCAsReturnsOnCall[i] = struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 []*x509.Certificate
 		result4 error
 	}{result1, result2, result3, result4}
 }

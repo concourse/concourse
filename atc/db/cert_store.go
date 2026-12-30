@@ -18,11 +18,14 @@ import (
 
 //counterfeiter:generate . CertStore
 type CertStore interface {
-	// Returns one or more (two during a rotation period) sets of client,
-	// server, and CA certs for mTLS. Client and server pairs are ordered from
-	// oldest to newest. Certificates expire after 45 days. If there are no
-	// certificates, an error is returned.
-	GetCerts() ([]tls.Certificate, []tls.Certificate, *x509.CertPool, error)
+	// GetCerts returns the client and server identities and all unexpired CAs.
+	// It prepares replacement keys five days before expiry and switches to
+	// them when the current identities have 48 hours or less remaining.
+	GetCerts() (tls.Certificate, tls.Certificate, *x509.CertPool, error)
+
+	// GetCertsWithCAs returns the same identities with individual CA certificates
+	// for callers that need to serialize the trust bundle.
+	GetCertsWithCAs() (tls.Certificate, tls.Certificate, []*x509.Certificate, error)
 
 	// If the current set of certificates expires in 5 days or less, new ones
 	// are generated and stored.
@@ -48,81 +51,105 @@ type certStore struct {
 	logger      lager.Logger
 }
 
-func (c *certStore) GetCerts() ([]tls.Certificate, []tls.Certificate, *x509.CertPool, error) {
-	clients, servers, pool, err := c.readCerts()
+func (c *certStore) GetCerts() (tls.Certificate, tls.Certificate, *x509.CertPool, error) {
+	client, server, cas, err := c.GetCertsWithCAs()
 	if err != nil {
-		return nil, nil, nil, err
+		return tls.Certificate{}, tls.Certificate{}, nil, err
 	}
 
-	if len(clients) > 0 {
-		return clients, servers, pool, nil
+	pool := x509.NewCertPool()
+	for _, ca := range cas {
+		pool.AddCert(ca)
 	}
-
-	err = c.RotateCerts()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	clients, servers, pool, err = c.readCerts()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	if len(clients) == 0 {
-		return nil, nil, nil, errors.New("no active mTLS certificates after rotation")
-	}
-
-	if len(clients) != len(servers) {
-		return nil, nil, nil, errors.New("mismatched number of client and server certs")
-	}
-
-	return clients, servers, pool, nil
+	return client, server, pool, nil
 }
 
-func (c *certStore) readCerts() ([]tls.Certificate, []tls.Certificate, *x509.CertPool, error) {
+type mtlsCertSet struct {
+	client, server tls.Certificate
+	ca             *x509.Certificate
+}
+
+func (c *certStore) GetCertsWithCAs() (tls.Certificate, tls.Certificate, []*x509.Certificate, error) {
+	sets, err := c.readCerts()
+	if err != nil {
+		return tls.Certificate{}, tls.Certificate{}, nil, err
+	}
+
+	if len(sets) == 0 || time.Until(sets[len(sets)-1].ca.NotAfter) <= 5*24*time.Hour {
+		if err := c.RotateCerts(); err != nil {
+			return tls.Certificate{}, tls.Certificate{}, nil, err
+		}
+
+		sets, err = c.readCerts()
+		if err != nil {
+			return tls.Certificate{}, tls.Certificate{}, nil, err
+		}
+		if len(sets) == 0 {
+			return tls.Certificate{}, tls.Certificate{}, nil, errors.New("no active mTLS certificates after rotation")
+		}
+	}
+
+	cas := make([]*x509.Certificate, len(sets))
+	for i := range sets {
+		cas[i] = sets[i].ca
+	}
+	current := selectCertSet(sets, time.Now())
+	return current.client, current.server, cas, nil
+}
+
+// Sets are ordered by expiry. Keep the oldest pair outside the two-day
+// window, falling back to the newest pair if all are about to expire.
+func selectCertSet(sets []mtlsCertSet, now time.Time) *mtlsCertSet {
+	for i := range sets {
+		if sets[i].ca.NotAfter.Sub(now) > 48*time.Hour {
+			return &sets[i]
+		}
+	}
+	return &sets[len(sets)-1]
+}
+
+func (c *certStore) readCerts() ([]mtlsCertSet, error) {
 	rows, err := psql.Select("client_key", "server_key", "ca_cert", "cert_chain").
 		From("mtls_certs").
 		Where("expires_at > CURRENT_TIMESTAMP").
 		OrderBy("expires_at ASC", "id ASC").
 		RunWith(c.conn).Query()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	defer rows.Close()
 
-	var clients, servers []tls.Certificate
-	pool := x509.NewCertPool()
+	var sets []mtlsCertSet
 	for rows.Next() {
 		var clientKey, serverKey, caDER, chain []byte
 		err := rows.Scan(&clientKey, &serverKey, &caDER, &chain)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 
 		for _, field := range []*[]byte{&clientKey, &serverKey, &caDER, &chain} {
 			var enc encryption.EmbeddedColumn
 			err := json.Unmarshal(*field, &enc)
 			if err != nil {
-				return nil, nil, nil, err
+				return nil, err
 			}
 
 			*field, err = enc.Decrypt(c.es)
 			if err != nil {
-				return nil, nil, nil, err
+				return nil, err
 			}
 		}
 
 		ca, err := x509.ParseCertificate(caDER)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 
-		pool.AddCert(ca)
-
+		set := mtlsCertSet{ca: ca}
 		for i, key := range [][]byte{clientKey, serverKey} {
 			block, rest := pem.Decode(chain)
 			if block == nil || block.Type != "CERTIFICATE" {
-				return nil, nil, nil, errors.New("invalid mTLS certificate bundle")
+				return nil, errors.New("invalid mTLS certificate bundle")
 			}
 
 			cert, err := tls.X509KeyPair(
@@ -131,28 +158,24 @@ func (c *certStore) readCerts() ([]tls.Certificate, []tls.Certificate, *x509.Cer
 			)
 
 			if err != nil {
-				return nil, nil, nil, err
+				return nil, err
 			}
 
 			if i == 0 {
-				clients = append(clients, cert)
+				set.client = cert
 			} else {
-				servers = append(servers, cert)
+				set.server = cert
 			}
 			chain = rest
 		}
 
 		if len(chain) > 0 {
-			return nil, nil, nil, errors.New("unexpected trailing mTLS certificate data")
+			return nil, errors.New("unexpected trailing mTLS certificate data")
 		}
+		sets = append(sets, set)
 	}
 
-	err = rows.Err()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	return clients, servers, pool, nil
+	return sets, rows.Err()
 }
 
 func (c *certStore) RotateCerts() error {
@@ -198,12 +221,12 @@ func (c *certStore) RotateCerts() error {
 
 	logger.Info("rotating-mtls-certs")
 	now := time.Now().UTC()
-	server, client, ca, err := mtls.GenerateServerAndClientCerts(now.Add(-5*time.Minute), now.AddDate(0, 0, 45))
+	client, server, ca, err := mtls.GenerateServerAndClientCerts(now.Add(-5*time.Minute), now.AddDate(0, 0, 45))
 	if err != nil {
 		return err
 	}
 
-	return c.storeCerts(server, client, ca)
+	return c.storeCerts(client, server, ca)
 }
 
 func (c *certStore) storeCerts(client, server tls.Certificate, ca *x509.Certificate) error {

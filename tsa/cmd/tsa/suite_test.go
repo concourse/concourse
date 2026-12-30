@@ -47,7 +47,8 @@ var _ = BeforeSuite(func() {
 	tsaPath, err = gexec.Build("github.com/concourse/concourse/v8/tsa/cmd/tsa", "-ldflags", "-X 'github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient.idleConnTimeoutOverride=5s'")
 	Expect(err).NotTo(HaveOccurred())
 
-	// Start TSA during rotation, with two active identities and two trusted CAs.
+	// Start TSA after the key switch, while both CAs are still trusted.
+	var cas []*x509.Certificate
 	mtlsRoots = x509.NewCertPool()
 	now := time.Now()
 	for range 2 {
@@ -55,9 +56,10 @@ var _ = BeforeSuite(func() {
 		Expect(err).NotTo(HaveOccurred())
 		mtlsClients = append(mtlsClients, client)
 		mtlsServers = append(mtlsServers, server)
+		cas = append(cas, ca)
 		mtlsRoots.AddCert(ca)
 	}
-	mtlsResponse, err = mtls.MarshalCerts(mtlsClients, mtlsServers, mtlsRoots)
+	mtlsResponse, err = mtls.MarshalCertsWithCAs(mtlsClients[1], mtlsServers[1], cas)
 	Expect(err).NotTo(HaveOccurred())
 })
 

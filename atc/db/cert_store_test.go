@@ -4,9 +4,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"time"
 
+	"github.com/concourse/concourse/v8/atc/db"
 	"github.com/concourse/concourse/v8/atc/db/encryption"
+	"github.com/concourse/concourse/v8/atc/db/lock/lockfakes"
 	"github.com/concourse/concourse/v8/mtls"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -62,57 +65,98 @@ var _ = Describe("Cert Store", func() {
 	})
 
 	Describe("GetCerts", func() {
-		Context("when there are no existing certs", func() {
-			It("creates and returns new certs", func() {
-				clients, servers, pool, err := certStore.GetCerts()
-				Expect(err).NotTo(HaveOccurred())
-				Expect(clients).To(HaveLen(1))
-				Expect(servers).To(HaveLen(1))
-				Expect(pool).NotTo(BeNil())
-
-				client, err := x509.ParseCertificate(clients[0].Certificate[0])
-				Expect(err).NotTo(HaveOccurred())
-				server, err := x509.ParseCertificate(servers[0].Certificate[0])
-				Expect(err).NotTo(HaveOccurred())
-				_, err = client.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
-				Expect(err).NotTo(HaveOccurred())
-				_, err = server.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(storedExpirations()).To(HaveExactElements(client.NotAfter))
-			})
+		It("creates and returns usable credentials when none exist", func() {
+			client, server, pool, err := certStore.GetCerts()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pool).NotTo(BeNil())
+			_, err = client.Leaf.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = server.Leaf.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storedExpirations()).To(HaveExactElements(client.Leaf.NotAfter))
 		})
 
-		Context("when two cert pairs are active during rotation", func() {
-			It("returns matching client and server pairs from oldest to newest", func() {
-				newClient, newServer, _ := insertCerts(45)
-				oldClient, oldServer, _ := insertCerts(5)
+		It("keeps a single set when six days remain and excludes expired CAs", func() {
+			_, _, expired := insertCerts(-1)
+			client, server, ca := insertCerts(6)
+			expectedPool := x509.NewCertPool()
+			expectedPool.AddCert(ca)
 
-				clients, servers, _, err := certStore.GetCerts()
-				Expect(err).NotTo(HaveOccurred())
-				Expect(clients).To(HaveLen(2))
-				Expect(servers).To(HaveLen(2))
-				Expect(clients[0].Certificate).To(Equal(oldClient.Certificate))
-				Expect(servers[0].Certificate).To(Equal(oldServer.Certificate))
-				Expect(clients[1].Certificate).To(Equal(newClient.Certificate))
-				Expect(servers[1].Certificate).To(Equal(newServer.Certificate))
-			})
+			gotClient, gotServer, pool, err := certStore.GetCerts()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gotClient.Certificate).To(Equal(client.Certificate))
+			Expect(gotServer.Certificate).To(Equal(server.Certificate))
+			Expect(pool.Equal(expectedPool)).To(BeTrue())
+			Expect(storedExpirations()).To(HaveExactElements(expired.NotAfter, ca.NotAfter))
 		})
 
-		Context("when there is a non-expired cert", func() {
-			It("returns the stored certs and CA", func() {
-				client, server, ca := insertCerts(30)
-				expectedPool := x509.NewCertPool()
-				expectedPool.AddCert(ca)
+		It("prepares a replacement only once and keeps the current keys with four days remaining", func() {
+			client, server, ca := insertCerts(4)
 
-				clients, servers, pool, err := certStore.GetCerts()
-				Expect(err).NotTo(HaveOccurred())
-				Expect(clients).To(HaveLen(1))
-				Expect(servers).To(HaveLen(1))
-				Expect(clients[0].Certificate).To(Equal(client.Certificate))
-				Expect(servers[0].Certificate).To(Equal(server.Certificate))
-				Expect(pool.Equal(expectedPool)).To(BeTrue())
-				Expect(storedExpirations()).To(HaveExactElements(ca.NotAfter))
-			})
+			gotClient, gotServer, pool, err := certStore.GetCerts()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gotClient.Certificate).To(Equal(client.Certificate))
+			Expect(gotServer.Certificate).To(Equal(server.Certificate))
+
+			gotClient, gotServer, cas, err := certStore.GetCertsWithCAs()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gotClient.Certificate).To(Equal(client.Certificate))
+			Expect(gotServer.Certificate).To(Equal(server.Certificate))
+			Expect(cas).To(HaveLen(2))
+			Expect(cas[0].Raw).To(Equal(ca.Raw))
+			Expect(cas[1].NotAfter).To(BeTemporally(">", ca.NotAfter))
+			expectedPool := x509.NewCertPool()
+			expectedPool.AddCert(ca)
+			expectedPool.AddCert(cas[1])
+			Expect(pool.Equal(expectedPool)).To(BeTrue())
+			Expect(storedExpirations()).To(HaveExactElements(ca.NotAfter, cas[1].NotAfter))
+		})
+
+		DescribeTable("selects both keys together and trusts both CAs", func(days int, switched bool) {
+			newClient, newServer, newCA := insertCerts(45)
+			oldClient, oldServer, oldCA := insertCerts(days)
+			expectedPool := x509.NewCertPool()
+			expectedPool.AddCert(oldCA)
+			expectedPool.AddCert(newCA)
+
+			client, server, pool, err := certStore.GetCerts()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pool.Equal(expectedPool)).To(BeTrue())
+			if switched {
+				Expect(client.Certificate).To(Equal(newClient.Certificate))
+				Expect(server.Certificate).To(Equal(newServer.Certificate))
+			} else {
+				Expect(client.Certificate).To(Equal(oldClient.Certificate))
+				Expect(server.Certificate).To(Equal(oldServer.Certificate))
+			}
+			Expect(storedExpirations()).To(HaveLen(2))
+		},
+			Entry("before the switch", 3, false),
+			Entry("with two days remaining", 2, true),
+			Entry("with one day remaining", 1, true),
+		)
+
+		It("switches immediately if the replacement is generated late", func() {
+			_, _, ca := insertCerts(1)
+			client, server, _, err := certStore.GetCerts()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(client.Leaf.NotAfter).To(BeTemporally(">", ca.NotAfter))
+			Expect(server.Leaf.NotAfter).To(Equal(client.Leaf.NotAfter))
+			Expect(storedExpirations()).To(HaveExactElements(ca.NotAfter, client.Leaf.NotAfter))
+		})
+
+		It("returns no credentials when rotation fails", func() {
+			insertCerts(4)
+			locks := new(lockfakes.FakeLockFactory)
+			lockErr := errors.New("failed to acquire rotation lock")
+			locks.AcquireReturns(nil, false, lockErr)
+			store := db.NewCertStore(dbConn, locks, logger)
+
+			client, server, pool, err := store.GetCerts()
+			Expect(err).To(MatchError(lockErr))
+			Expect(client).To(BeZero())
+			Expect(server).To(BeZero())
+			Expect(pool).To(BeNil())
 		})
 	})
 

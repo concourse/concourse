@@ -10,7 +10,7 @@ import (
 )
 
 var _ = Describe("GetMTLSCerts", func() {
-	DescribeTable("returns the cached first pair and all active CAs", func(team string, global bool) {
+	DescribeTable("returns the selected pair and all active CAs", func(team string, global bool) {
 		tsaClient.Worker.Team = team
 		tsaClient.PrivateKey = teamKey
 		if global {
@@ -20,10 +20,10 @@ var _ = Describe("GetMTLSCerts", func() {
 		for range 2 {
 			client, server, roots, err := tsaClient.GetMTLSCerts(context.Background())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(client.Certificate).To(Equal(mtlsClients[0].Certificate))
-			Expect(client.PrivateKey).To(Equal(mtlsClients[0].PrivateKey))
-			Expect(server.Certificate).To(Equal(mtlsServers[0].Certificate))
-			Expect(server.PrivateKey).To(Equal(mtlsServers[0].PrivateKey))
+			Expect(client.Certificate).To(Equal(mtlsClients[1].Certificate))
+			Expect(client.PrivateKey).To(Equal(mtlsClients[1].PrivateKey))
+			Expect(server.Certificate).To(Equal(mtlsServers[1].Certificate))
+			Expect(server.PrivateKey).To(Equal(mtlsServers[1].PrivateKey))
 			Expect(roots.Equal(mtlsRoots)).To(BeTrue())
 			for i := range mtlsClients {
 				_, err = mtlsClients[i].Leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})

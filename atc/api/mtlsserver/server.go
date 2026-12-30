@@ -28,14 +28,14 @@ func (s *Server) GetMTLSCerts(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 
-	clients, servers, caPool, err := s.certStore.GetCerts()
+	client, server, cas, err := s.certStore.GetCertsWithCAs()
 	if err != nil {
 		hLog.Error("failed-to-get-mtls-certs", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 
-	body, err := mtls.MarshalCerts(clients, servers, caPool)
+	body, err := mtls.MarshalCertsWithCAs(client, server, cas)
 	if err != nil {
 		hLog.Error("failed-to-encode-mtls-certs", err)
 		w.WriteHeader(http.StatusInternalServerError)

@@ -29,16 +29,10 @@ func MarshalCerts(clients, servers []tls.Certificate, roots *x509.CertPool) ([]b
 	var response CertResponse
 	seen := make(map[string]bool)
 	for i, client := range clients {
-		clientPair, ca, err := encodeKeyPair(client, roots, x509.ExtKeyUsageClientAuth)
+		ca, err := response.addPair(client, servers[i], roots)
 		if err != nil {
 			return nil, err
 		}
-		serverPair, _, err := encodeKeyPair(servers[i], roots, x509.ExtKeyUsageServerAuth)
-		if err != nil {
-			return nil, err
-		}
-		response.Clients = append(response.Clients, clientPair)
-		response.Servers = append(response.Servers, serverPair)
 
 		// CertPool cannot export its roots. Each active set has a client
 		// signed directly by its CA, so recover the CA from the verified chain.
@@ -48,6 +42,43 @@ func MarshalCerts(clients, servers []tls.Certificate, roots *x509.CertPool) ([]b
 		}
 	}
 	return json.Marshal(response)
+}
+
+// MarshalCertsWithCAs includes every trusted CA during rotation, even when
+// the selected client and server are both signed by just one of them.
+func MarshalCertsWithCAs(client, server tls.Certificate, cas []*x509.Certificate) ([]byte, error) {
+	roots := x509.NewCertPool()
+	var response CertResponse
+	seen := make(map[string]bool)
+	for _, ca := range cas {
+		if ca == nil {
+			return nil, errors.New("missing mTLS CA certificate")
+		}
+		if !seen[string(ca.Raw)] {
+			seen[string(ca.Raw)] = true
+			roots.AddCert(ca)
+			response.CACerts = append(response.CACerts, certPEM(ca.Raw))
+		}
+	}
+
+	if _, err := response.addPair(client, server, roots); err != nil {
+		return nil, err
+	}
+	return json.Marshal(response)
+}
+
+func (r *CertResponse) addPair(client, server tls.Certificate, roots *x509.CertPool) (*x509.Certificate, error) {
+	clientPair, ca, err := encodeKeyPair(client, roots, x509.ExtKeyUsageClientAuth)
+	if err != nil {
+		return nil, err
+	}
+	serverPair, _, err := encodeKeyPair(server, roots, x509.ExtKeyUsageServerAuth)
+	if err != nil {
+		return nil, err
+	}
+	r.Clients = append(r.Clients, clientPair)
+	r.Servers = append(r.Servers, serverPair)
+	return ca, nil
 }
 
 // UnmarshalCerts decodes all client and server key pairs in response order

@@ -25,7 +25,7 @@ func (c *MTLSCertCache) Store() *mtls.CertStore {
 
 // Update validates the full ATC response before publishing any credentials.
 func (c *MTLSCertCache) Update(data []byte) error {
-	clients, servers, roots, err := mtls.UnmarshalCerts(data)
+	clients, servers, pool, err := mtls.UnmarshalCerts(data)
 	if err != nil {
 		return err
 	}
@@ -45,7 +45,7 @@ func (c *MTLSCertCache) Update(data []byte) error {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.store.Set(clients[0], servers[0], roots)
+	c.store.Set(clients[0], servers[0], pool)
 	c.response = body
 	return nil
 }

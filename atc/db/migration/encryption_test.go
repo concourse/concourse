@@ -70,11 +70,9 @@ var _ = Describe("Encryption", func() {
 				Expect(err).NotTo(HaveOccurred())
 				defer conn.Close()
 
-				clients, servers, pool, err := atcdb.NewCertStore(conn, lockFactory, logger).GetCerts()
+				client, server, pool, err := atcdb.NewCertStore(conn, lockFactory, logger).GetCerts()
 				Expect(err).NotTo(HaveOccurred())
-				Expect(clients).To(HaveLen(1))
-				Expect(servers).To(HaveLen(1))
-				return clients[0].Certificate, servers[0].Certificate, pool
+				return client.Certificate, server.Certificate, pool
 			}
 
 			client, server, ca := readCerts(nil, nil)
