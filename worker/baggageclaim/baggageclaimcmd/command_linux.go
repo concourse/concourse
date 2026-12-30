@@ -81,6 +81,7 @@ func (cmd *BaggageclaimCommand) Runner(logger lager.Logger, args []string) (ifri
 		privilegedNamespacer,
 		unprivilegedNamespacer,
 		cmd.PrivilegedMode != bespec.FullPrivilegedMode,
+		mtls.NewClientTransport(cmd.CertStore, nil, 12*time.Hour),
 	)
 
 	re, err := regexp.Compile(cmd.P2pInterfaceNamePattern)

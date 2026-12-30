@@ -69,6 +69,7 @@ func (cmd *BaggageclaimCommand) Runner(logger lager.Logger, args []string) (ifri
 		uidgid.NoopNamespacer{},
 		uidgid.NoopNamespacer{},
 		false,
+		mtls.NewClientTransport(cmd.CertStore, nil, 12*time.Hour),
 	)
 
 	re, err := regexp.Compile(cmd.P2pInterfaceNamePattern)

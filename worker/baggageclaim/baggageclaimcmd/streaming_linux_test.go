@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -18,6 +17,7 @@ import (
 	"github.com/concourse/concourse/v8/atc/compression"
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/baggageclaimcmd"
+	"github.com/concourse/concourse/v8/worker/baggageclaim/internal/mtlstest"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/uidgid"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume/driver"
@@ -58,7 +58,8 @@ var _ = Describe("Streaming volume ownership", func() {
 						Expect(os.Chmod(volumeDir, 0755)).To(Succeed())
 						fs, err := volume.NewFilesystem(logger, &driver.NaiveDriver{}, volumeDir)
 						Expect(err).NotTo(HaveOccurred())
-						repo := volume.NewRepository(fs, volume.NewLockManager(), privilegedNamespacer, unprivilegedNamespacer, mode.privilegedMode != bespec.FullPrivilegedMode)
+						workers := mtlstest.New()
+						repo := volume.NewRepository(fs, volume.NewLockManager(), privilegedNamespacer, unprivilegedNamespacer, mode.privilegedMode != bespec.FullPrivilegedMode, workers.Transport)
 						ctx := context.Background()
 						source, err := repo.CreateVolume(ctx, "source", volume.EmptyStrategy{}, volume.VolumeOpts{Privileged: sourcePrivileged})
 						Expect(err).NotTo(HaveOccurred())
@@ -81,7 +82,7 @@ var _ = Describe("Streaming volume ownership", func() {
 						}
 
 						if p2p {
-							server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+							server := workers.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 								_, streamErr := repo.StreamIn(request.Context(), destination.Handle, ".", baggageclaim.Encoding(request.Header.Get("Content-Encoding")), 0, request.Body)
 								if streamErr != nil {
 									http.Error(w, fmt.Sprintf(`{"error":%q}`, streamErr.Error()), http.StatusBadRequest)
@@ -89,7 +90,6 @@ var _ = Describe("Streaming volume ownership", func() {
 								}
 								w.WriteHeader(http.StatusNoContent)
 							}))
-							DeferCleanup(server.Close)
 							_, err := repo.StreamP2pOut(ctx, source.Handle, ".", encoding.Encoding(), server.URL)
 							Expect(err).NotTo(HaveOccurred())
 						} else {

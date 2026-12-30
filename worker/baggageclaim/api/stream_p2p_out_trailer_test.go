@@ -3,9 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"strings"
 
@@ -14,6 +12,7 @@ import (
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/api"
 	bclient "github.com/concourse/concourse/v8/worker/baggageclaim/client"
+	"github.com/concourse/concourse/v8/worker/baggageclaim/internal/mtlstest"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume/volumefakes"
 	. "github.com/onsi/ginkgo/v2"
@@ -24,39 +23,29 @@ import (
 )
 
 // These specs drive the stream-p2p-out handler with a fake repository, so the
-// byte count trailer is checked over real HTTP without needing to spawn tar.
+// byte count trailer is checked over mTLS without needing to spawn tar.
 var _ = Describe("stream-p2p-out byte count trailer", func() {
 	// The handler only accepts a stream-in URL with an IP and a port, like the
 	// ones GetP2pUrl returns.
-	const streamInURL = "http://127.0.0.1:7788/volumes/dest/stream-in"
+	const streamInURL = "https://127.0.0.1:7788/volumes/dest/stream-in"
 
 	var (
 		fakeRepo *volumefakes.FakeRepository
-		server   *httptest.Server
+		client   *apiClient
 	)
 
 	BeforeEach(func() {
 		fakeRepo = new(volumefakes.FakeRepository)
 		handler, err := api.NewHandler(lagertest.NewTestLogger("volume-server"), nil, fakeRepo, regexp.MustCompile("eth0"), 4, 7766)
 		Expect(err).NotTo(HaveOccurred())
-		server = httptest.NewServer(handler)
-	})
-
-	AfterEach(func() {
-		server.Close()
+		client = startAPI(mtlstest.New(), handler)
 	})
 
 	// streamP2pOut makes the request the ATC makes and returns the drained body
 	// text with the response, whose trailers are only set after EOF.
-	streamP2pOut := func() (string, *http.Response) {
-		request, err := http.NewRequest("PUT", server.URL+"/volumes/some-handle/stream-p2p-out?path=.&streamInURL="+streamInURL+"&encoding=gzip", nil)
-		Expect(err).NotTo(HaveOccurred())
-		response, err := http.DefaultClient.Do(request)
-		Expect(err).NotTo(HaveOccurred())
-		body, err := io.ReadAll(response.Body)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(response.Body.Close()).To(Succeed())
-		return strings.TrimSpace(string(body)), response
+	streamP2pOut := func() (string, *apiResponse) {
+		response := client.streamP2pOut("some-handle", ".", streamInURL, "gzip")
+		return strings.TrimSpace(response.Body.String()), response
 	}
 
 	It("reports the bytes sent as a trailer after the unchanged ok body", func() {
@@ -86,7 +75,7 @@ var _ = Describe("stream-p2p-out byte count trailer", func() {
 		fakeRepo.StreamP2pOutReturns(4096, nil)
 		fakeRepo.GetVolumeReturns(volume.Volume{Handle: "some-handle", Path: "/some/path"}, true, nil)
 
-		vol, found, err := bclient.New(server.URL, http.DefaultTransport).LookupVolume(context.Background(), "some-handle")
+		vol, found, err := bclient.New(client.baseURL.String(), client.Transport).LookupVolume(context.Background(), "some-handle")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 
