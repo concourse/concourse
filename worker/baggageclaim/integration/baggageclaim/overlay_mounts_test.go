@@ -20,28 +20,19 @@ var _ = Describe("baggageclaim restart", func() {
 	)
 
 	BeforeEach(func() {
-		runner = NewRunner(baggageClaimPath, "overlay")
+		runner = NewRunner("overlay")
 		// Cannot use overlay driver if the overlays/volumes dir is fstype overlay.
 		// This is because you can't nest overlay mounts ( a known limitation)
 		// Mounting the TempDir as tmpfs lets us use the overlay driver for integration
 		err := syscall.Mount("tmpfs", runner.volumeDir, "tmpfs", 0, "")
 		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(syscall.Unmount, runner.volumeDir, 0)
 
 		runner.Start()
-
 		client = runner.Client()
 	})
 
-	AfterEach(func() {
-		runner.Stop()
-
-		err := syscall.Unmount(runner.volumeDir, 0)
-		Expect(err).NotTo(HaveOccurred())
-
-		runner.Cleanup()
-	})
-
-	Context("when overlay initialized volumes exist and the baggageclaim process restarts", func() {
+	Context("when overlay initialized volumes exist and baggageclaim restarts", func() {
 
 		var (
 			createdVolume       baggageclaim.Volume

@@ -1,38 +1,38 @@
 package integration_test
 
 import (
-	"os/exec"
-	"strconv"
-	"time"
+	"crypto/tls"
+	"net/http"
 
+	"github.com/concourse/concourse/v8/worker/baggageclaim/baggageclaimcmd"
+	"github.com/jessevdk/go-flags"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gbytes"
-	"github.com/onsi/gomega/gexec"
 )
 
 var _ = Describe("Startup", func() {
-	var (
-		process *gexec.Session
-	)
+	It("requires --volumes", func() {
+		parser := flags.NewParser(&baggageclaimcmd.BaggageclaimCommand{}, flags.None)
+		parser.NamespaceDelimiter = "-"
 
-	AfterEach(func() {
-		process.Kill().Wait(1 * time.Second)
+		_, err := parser.ParseArgs(nil)
+		Expect(err).To(MatchError(MatchRegexp("the required flag `(--|/)volumes' was not specified")))
 	})
 
-	It("exits with an error if --volumes is not specified", func() {
-		port := 7788 + GinkgoParallelProcess()
+	It("rejects clients without a certificate", func() {
+		runner := NewRunner("naive")
+		runner.Start()
 
-		command := exec.Command(
-			baggageClaimPath,
-			"--bind-port", strconv.Itoa(port),
-		)
+		_, server, roots := runner.workers.Store.Get()
+		anonymous := &http.Client{Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: server.Leaf.DNSNames[0]},
+		}}
+		DeferCleanup(anonymous.CloseIdleConnections)
 
-		var err error
-		process, err = gexec.Start(command, GinkgoWriter, GinkgoWriter)
-		Expect(err).NotTo(HaveOccurred())
-
-		Eventually(process.Err).Should(gbytes.Say("the required flag `(--|/)volumes' was not specified"))
-		Eventually(process).Should(gexec.Exit(1))
+		resp, err := anonymous.Get(runner.URL() + "/volumes")
+		if resp != nil {
+			resp.Body.Close()
+		}
+		Expect(err).To(MatchError(ContainSubstring("certificate required")))
 	})
 })

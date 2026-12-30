@@ -14,18 +14,13 @@ var _ = Describe("Restarting", func() {
 	)
 
 	BeforeEach(func() {
-		runner = NewRunner(baggageClaimPath, "naive")
+		runner = NewRunner("naive")
 		runner.Start()
 
 		client = runner.Client()
 	})
 
-	AfterEach(func() {
-		runner.Stop()
-		runner.Cleanup()
-	})
-
-	It("can get volumes after the process restarts", func() {
+	It("can get volumes after Baggageclaim restarts", func() {
 		createdVolume, err := client.CreateVolume(ctx, "some-handle", baggageclaim.VolumeSpec{})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -34,5 +29,9 @@ var _ = Describe("Restarting", func() {
 		runner.Bounce()
 
 		Expect(runner.CurrentHandles()).To(ConsistOf(createdVolume.Handle()))
+		volume, found, err := client.LookupVolume(ctx, createdVolume.Handle())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(volume.Handle()).To(Equal(createdVolume.Handle()))
 	})
 })

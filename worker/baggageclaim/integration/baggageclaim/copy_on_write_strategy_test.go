@@ -7,20 +7,12 @@ import (
 )
 
 var _ = Describe("Copy On Write Strategy", func() {
-	var (
-		runner *BaggageClaimRunner
-		client baggageclaim.Client
-	)
+	var client baggageclaim.Client
 
 	BeforeEach(func() {
-		runner = NewRunner(baggageClaimPath, "naive")
+		runner := NewRunner("naive")
 		runner.Start()
 		client = runner.Client()
-	})
-
-	AfterEach(func() {
-		runner.Stop()
-		runner.Cleanup()
 	})
 
 	Describe("API", func() {
