@@ -24,6 +24,7 @@ const (
 	ComponentPipelinePauser             = "pipeline_pauser"
 	ComponentBeingWatchedBuildMarker    = "being_watched_build_marker"
 	ComponentSigningKeyLifecycler       = "signing_key_lifecycler"
+	ComponentMTLSLifecycler             = "mtls_lifecycler"
 )
 
 var (

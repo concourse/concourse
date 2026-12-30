@@ -10,6 +10,7 @@ import (
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/transport"
+	"github.com/concourse/concourse/v8/mtls"
 	bclient "github.com/concourse/concourse/v8/worker/baggageclaim/client"
 	"github.com/concourse/retryhttp"
 )
@@ -23,6 +24,7 @@ type DefaultFactory struct {
 
 	Streamer Streamer
 
+	CertStore                         *mtls.CertStore
 	GardenRequestTimeout              time.Duration
 	BaggageclaimResponseHeaderTimeout time.Duration
 	HTTPRetryTimeout                  time.Duration
@@ -46,10 +48,10 @@ func (f DefaultFactory) newGardenWorker(logger lager.Logger, dbWorker db.Worker)
 		dbWorker.Name(),
 		dbWorker.BaggageclaimURL(),
 		f.DB.WorkerFactory,
-		&http.Transport{
+		mtls.NewClientTransport(f.CertStore, &http.Transport{
 			DisableKeepAlives:     true,
 			ResponseHeaderTimeout: f.BaggageclaimResponseHeaderTimeout,
-		},
+		}, 12*time.Hour),
 	))
 
 	return gardenruntime.NewWorker(
