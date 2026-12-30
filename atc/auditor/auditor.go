@@ -152,7 +152,8 @@ func (a *auditor) ValidateAction(action string) bool {
 		atc.PauseAllComponents,
 		atc.UnpauseAllComponents,
 		atc.PauseComponent,
-		atc.UnpauseComponent:
+		atc.UnpauseComponent,
+		atc.GetMTLSCerts:
 		return a.EnableSystemAuditLog
 	case atc.ListTeams,
 		atc.SetTeam,
