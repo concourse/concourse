@@ -86,7 +86,7 @@ func (req forwardWorkerRequest) Handle(ctx context.Context, state ConnState, cha
 				DisableKeepAlives:     true,
 				ResponseHeaderTimeout: 1 * time.Minute,
 				TLSClientConfig:       &tls.Config{},
-			}, 24*time.Hour),
+			}, 12*time.Hour),
 		}),
 		req.server.atcEndpointPicker,
 		req.server.httpClient,
