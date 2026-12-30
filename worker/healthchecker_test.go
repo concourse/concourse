@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"code.cloudfoundry.org/lager/v3/lagertest"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/onsi/gomega/ghttp"
 
 	. "github.com/concourse/concourse/v8/worker"
@@ -44,11 +46,25 @@ var _ = Describe("CheckHealth", func() {
 	)
 
 	BeforeEach(func() {
+		now := time.Now()
+		client, server, ca, err := mtls.GenerateServerAndClientCerts(now.Add(-time.Minute), now.Add(time.Hour))
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(ca)
+		certStore := mtls.NewCertStore()
+		certStore.Set(client, server, roots)
+
 		garden = ghttp.NewServer()
-		baggageclaim = ghttp.NewServer()
+		baggageclaim = ghttp.NewUnstartedServer()
+		baggageclaim.HTTPTestServer.TLS = mtls.NewServerTLSConfig(certStore, 0)
+		baggageclaim.HTTPTestServer.StartTLS()
 
 		hc := NewHealthChecker(testLogger,
-			"http://"+baggageclaim.Addr(), "http://"+garden.Addr(), 100*time.Millisecond)
+			baggageclaim.URL(),
+			garden.URL(),
+			100*time.Millisecond,
+			certStore,
+		)
 
 		healthchecker = httptest.NewServer(
 			http.HandlerFunc(hc.CheckHealth))

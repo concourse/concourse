@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"time"
 
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/flag"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/api"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/uidgid"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume"
@@ -20,7 +22,8 @@ import (
 )
 
 type BaggageclaimCommand struct {
-	Logger flag.Lager
+	Logger    flag.Lager
+	CertStore *mtls.CertStore `no-flag:"true"`
 
 	BindIP   flag.IP `long:"bind-ip"   default:"127.0.0.1" description:"IP address on which to listen for API traffic."`
 	BindPort uint16  `long:"bind-port" default:"7788"      description:"Port on which to listen for API traffic."`
@@ -98,7 +101,7 @@ func (cmd *BaggageclaimCommand) Runner(logger lager.Logger, args []string) (ifri
 	}
 
 	members := []grouper.Member{
-		{Name: "api", Runner: http_server.New(listenAddr, apiHandler)},
+		{Name: "api", Runner: http_server.NewTLSServer(listenAddr, apiHandler, mtls.NewServerTLSConfig(cmd.CertStore, 12*time.Hour))},
 		{Name: "debug-server", Runner: http_server.New(
 			cmd.debugBindAddr(),
 			http.DefaultServeMux,

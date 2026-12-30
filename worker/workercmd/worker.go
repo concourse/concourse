@@ -1,15 +1,18 @@
 package workercmd
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net/http"
 	"os"
 	"time"
 
-	"github.com/concourse/concourse/v8"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
 	concourseCmd "github.com/concourse/concourse/v8/cmd"
 	"github.com/concourse/concourse/v8/flag"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/tracing"
 	"github.com/concourse/concourse/v8/worker"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/baggageclaimcmd"
@@ -87,14 +90,39 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		return nil, err
 	}
 
-	atcWorker, gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"))
+	atcWorker, err := cmd.worker(logger)
 	if err != nil {
 		return nil, err
 	}
 
-	atcWorker.Version = concourse.WorkerVersion
+	tsaClient := cmd.TSA.Client(atcWorker)
 
-	baggageclaimRunner, err := cmd.baggageclaimRunner(logger.Session("baggageclaim"))
+	var (
+		client, server tls.Certificate
+		pool           *x509.CertPool
+	)
+
+	for {
+		var err error
+		client, server, pool, err = tsaClient.GetMTLSCerts(context.Background())
+		if err == nil {
+			logger.Info("mtls-certs-retreived")
+			break
+		}
+
+		logger.Error("failed-to-get-mtls-certs", err)
+		time.Sleep(5 * time.Second)
+	}
+
+	certStore := mtls.NewCertStore()
+	certStore.Set(client, server, pool)
+
+	gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"))
+	if err != nil {
+		return nil, err
+	}
+
+	baggageclaimRunner, err := cmd.baggageclaimRunner(logger.Session("baggageclaim"), certStore)
 	if err != nil {
 		return nil, err
 	}
@@ -104,9 +132,8 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		cmd.baggageclaimURL(),
 		cmd.gardenURL(),
 		cmd.HealthCheckTimeout,
+		certStore,
 	)
-
-	tsaClient := cmd.TSA.Client(atcWorker)
 
 	beaconRunner := worker.NewBeaconRunner(
 		logger.Session("beacon-runner"),
@@ -131,11 +158,11 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		// we don't want a retry loop to block up sweeping and prevent the worker
 		// from existing.
 		&http.Client{
-			Transport: &http.Transport{
+			Transport: mtls.NewClientTransport(certStore, &http.Transport{
 				// don't let a slow (possibly stuck) baggageclaim server slow down
 				// sweeping too much
 				ResponseHeaderTimeout: 1 * time.Minute,
-			},
+			}, 12*time.Hour),
 			// we've seen destroy calls to baggageclaim hang and lock gc
 			// gc is periodic so we don't need to retry here, we can rely
 			// on the next sweeper tick.
@@ -240,7 +267,7 @@ func (cmd *WorkerCommand) baggageclaimAddr() string {
 }
 
 func (cmd *WorkerCommand) baggageclaimURL() string {
-	return fmt.Sprintf("http://%s", cmd.baggageclaimAddr())
+	return fmt.Sprintf("https://%s", cmd.baggageclaimAddr())
 }
 
 func (cmd *WorkerCommand) workerName() (string, error) {

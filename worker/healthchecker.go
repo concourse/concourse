@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"code.cloudfoundry.org/lager/v3"
+	"github.com/concourse/concourse/v8/mtls"
 )
 
 type componentHealth struct {
@@ -25,18 +26,20 @@ type healthChecker struct {
 	gardenAddr       string
 	timeout          time.Duration
 	logger           lager.Logger
+	certStore        *mtls.CertStore
 }
 
-func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, checkTimeout time.Duration) healthChecker {
+func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, checkTimeout time.Duration, certStore *mtls.CertStore) healthChecker {
 	return healthChecker{
 		logger:           logger,
 		baggageclaimAddr: baggageclaimAddr,
 		gardenAddr:       gardenAddr,
 		timeout:          checkTimeout,
+		certStore:        certStore,
 	}
 }
 
-func doRequest(ctx context.Context, url string) error {
+func (h *healthChecker) doGardenRequest(ctx context.Context, url string) error {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return err
@@ -45,6 +48,26 @@ func doRequest(ctx context.Context, url string) error {
 	req = req.WithContext(ctx)
 
 	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+
+	_ = resp.Body.Close()
+	return nil
+}
+
+func (h *healthChecker) doBaggageclaimRequest(ctx context.Context, url string) error {
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return err
+	}
+
+	req = req.WithContext(ctx)
+
+	client := http.Client{
+		Transport: mtls.NewClientTransport(h.certStore, nil, 12*time.Hour),
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -66,11 +89,11 @@ func (h *healthChecker) CheckHealth(w http.ResponseWriter, req *http.Request) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
-		gardenErr = doRequest(ctx, h.gardenAddr+"/ping")
+		gardenErr = h.doGardenRequest(ctx, h.gardenAddr+"/ping")
 	})
 
 	wg.Go(func() {
-		baggageclaimErr = doRequest(ctx, h.baggageclaimAddr+"/volumes")
+		baggageclaimErr = h.doBaggageclaimRequest(ctx, h.baggageclaimAddr+"/volumes")
 	})
 
 	wg.Wait()
