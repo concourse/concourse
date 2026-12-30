@@ -61,12 +61,7 @@ var _ = Describe("GET /api/v1/mtls", func() {
 			addCerts()
 		})
 
-		type keyPair struct {
-			Cert string `json:"cert"`
-			Key  string `json:"key"`
-		}
-
-		checkPair := func(pair keyPair, expected tls.Certificate, pool *x509.CertPool, usage x509.ExtKeyUsage) {
+		checkPair := func(pair mtls.KeyPair, expected tls.Certificate, pool *x509.CertPool, usage x509.ExtKeyUsage) {
 			GinkgoHelper()
 			key, rest := pem.Decode([]byte(pair.Key))
 			Expect(key).NotTo(BeNil())
@@ -93,11 +88,7 @@ var _ = Describe("GET /api/v1/mtls", func() {
 			Expect(response.Header.Get("Content-Type")).To(Equal("application/json"))
 			Expect(response.Header.Get("Cache-Control")).To(Equal("no-store"))
 
-			var result struct {
-				Clients []keyPair `json:"clients"`
-				Servers []keyPair `json:"servers"`
-				CACerts []string  `json:"ca_certs"`
-			}
+			result := mtls.CertResponse{}
 			Expect(json.NewDecoder(response.Body).Decode(&result)).To(Succeed())
 			Expect(result.Clients).To(HaveLen(count))
 			Expect(result.Servers).To(HaveLen(count))
