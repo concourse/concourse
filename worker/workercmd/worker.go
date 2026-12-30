@@ -117,6 +117,13 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 	certStore := mtls.NewCertStore()
 	certStore.Set(client, server, pool)
 
+	mtlsRunner := worker.NewMTLSRunner(
+		logger.Session("mtls-runner"),
+		12*time.Hour,
+		tsaClient,
+		certStore,
+	)
+
 	gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"))
 	if err != nil {
 		return nil, err
@@ -225,6 +232,13 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 			Runner: concourseCmd.NewLoggingRunner(
 				logger.Session("beacon-runner"),
 				beaconRunner,
+			),
+		},
+		{
+			Name: "mtls",
+			Runner: concourseCmd.NewLoggingRunner(
+				logger.Session("mtls-runner"),
+				mtlsRunner,
 			),
 		},
 		{
