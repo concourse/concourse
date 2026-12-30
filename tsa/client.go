@@ -3,6 +3,8 @@ package tsa
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"code.cloudfoundry.org/lager/v3"
 	"code.cloudfoundry.org/lager/v3/lagerctx"
 	"github.com/concourse/concourse/v8/atc"
+	"github.com/concourse/concourse/v8/mtls"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -226,6 +229,27 @@ func (client *Client) Delete(ctx context.Context) error {
 	defer sshClient.Close()
 
 	return client.run(ctx, sshClient, DeleteWorker, os.Stdout)
+}
+
+// GetMTLSCerts retrieves the active client and server identities and all
+// trusted mTLS roots from the SSH gateway.
+func (client *Client) GetMTLSCerts(ctx context.Context) (tls.Certificate, tls.Certificate, *x509.CertPool, error) {
+	sshClient, _, err := client.dial(ctx, 0)
+	if err != nil {
+		return tls.Certificate{}, tls.Certificate{}, nil, err
+	}
+	defer sshClient.Close()
+
+	var out bytes.Buffer
+	if err := client.run(ctx, sshClient, GetMTLSCerts, &out); err != nil {
+		return tls.Certificate{}, tls.Certificate{}, nil, err
+	}
+
+	clients, servers, roots, err := mtls.UnmarshalCerts(out.Bytes())
+	if err != nil {
+		return tls.Certificate{}, tls.Certificate{}, nil, err
+	}
+	return clients[0], servers[0], roots, nil
 }
 
 // ContainersToDestroy invokes the 'sweep-containers' command, returning a list

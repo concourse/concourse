@@ -2,6 +2,7 @@ package tsacmd
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"code.cloudfoundry.org/lager/v3/lagerctx"
 	"github.com/concourse/concourse/v8/atc"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/tsa"
 	bclient "github.com/concourse/concourse/v8/worker/baggageclaim/client"
 	"golang.org/x/crypto/ssh"
@@ -80,10 +82,11 @@ func (req forwardWorkerRequest) Handle(ctx context.Context, state ConnState, cha
 			gardenURL(worker.GardenAddr),
 		),
 		bclient.NewWithHTTPClient(worker.BaggageclaimURL, &http.Client{
-			Transport: &http.Transport{
+			Transport: mtls.NewClientTransport(req.server.certCache.Store(), &http.Transport{
 				DisableKeepAlives:     true,
 				ResponseHeaderTimeout: 1 * time.Minute,
-			},
+				TLSClientConfig:       &tls.Config{},
+			}, 24*time.Hour),
 		}),
 		req.server.atcEndpointPicker,
 		req.server.httpClient,
@@ -119,20 +122,6 @@ func (req forwardWorkerRequest) Handle(ctx context.Context, state ConnState, cha
 	}
 
 	return nil
-}
-
-func (r forwardWorkerRequest) expectedForwards() int {
-	expected := 0
-
-	// Garden should always be forwarded;
-	// if not explicitly given, the only given forward is used
-	expected++
-
-	if r.baggageclaimAddr != "" {
-		expected++
-	}
-
-	return expected
 }
 
 type landWorkerRequest struct {
@@ -329,4 +318,20 @@ func (req reportVolumesRequest) Handle(ctx context.Context, state ConnState, cha
 
 func gardenURL(addr string) string {
 	return fmt.Sprintf("http://%s", addr)
+}
+
+type getMTLSCertsRequest struct {
+	server *server
+}
+
+func (req getMTLSCertsRequest) Handle(ctx context.Context, state ConnState, channel ssh.Channel) error {
+	var worker atc.Worker
+	if err := json.NewDecoder(channel).Decode(&worker); err != nil {
+		return err
+	}
+	if err := checkTeam(state, worker); err != nil {
+		return err
+	}
+
+	return req.server.certCache.WriteResponse(channel)
 }

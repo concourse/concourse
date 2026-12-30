@@ -31,6 +31,7 @@ type server struct {
 	config               *ssh.ServerConfig
 	httpClient           *http.Client
 	sessionTeam          *sessionTeam
+	certCache            tsa.MTLSCertCache
 }
 
 type sessionTeam struct {
@@ -534,6 +535,10 @@ func (server *server) parseRequest(cli string) (request, string, error) {
 		req = reportVolumesRequest{
 			server:        server,
 			volumeHandles: args,
+		}
+	case tsa.GetMTLSCerts:
+		req = getMTLSCertsRequest{
+			server: server,
 		}
 	default:
 		return nil, "", fmt.Errorf("unknown command: %s", command)

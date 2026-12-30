@@ -3,6 +3,7 @@ package main_test
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"code.cloudfoundry.org/lager/v3/lagertest"
 	"code.cloudfoundry.org/localip"
 	"github.com/concourse/concourse/v8/atc"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/tsa"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,10 +38,26 @@ func TestIntegration(t *testing.T) {
 }
 
 var tsaPath string
+var mtlsClients, mtlsServers []tls.Certificate
+var mtlsRoots *x509.CertPool
+var mtlsResponse []byte
 
 var _ = BeforeSuite(func() {
 	var err error
 	tsaPath, err = gexec.Build("github.com/concourse/concourse/v8/tsa/cmd/tsa", "-ldflags", "-X 'github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient.idleConnTimeoutOverride=5s'")
+	Expect(err).NotTo(HaveOccurred())
+
+	// Start TSA during rotation, with two active identities and two trusted CAs.
+	mtlsRoots = x509.NewCertPool()
+	now := time.Now()
+	for range 2 {
+		client, server, ca, err := mtls.GenerateServerAndClientCerts(now.Add(-time.Minute), now.Add(time.Hour))
+		Expect(err).NotTo(HaveOccurred())
+		mtlsClients = append(mtlsClients, client)
+		mtlsServers = append(mtlsServers, server)
+		mtlsRoots.AddCert(ca)
+	}
+	mtlsResponse, err = mtls.MarshalCerts(mtlsClients, mtlsServers, mtlsRoots)
 	Expect(err).NotTo(HaveOccurred())
 })
 
@@ -188,7 +206,14 @@ var _ = BeforeEach(func() {
 		},
 	}
 
+	atcServer.AppendHandlers(ghttp.CombineHandlers(
+		ghttp.VerifyRequest("GET", "/api/v1/mtls"),
+		ghttp.VerifyHeaderKV("Authorization", "Bearer access-token"),
+		ghttp.RespondWith(200, mtlsResponse),
+	))
 	tsaProcess = ginkgomon.Invoke(tsaRunner)
+	// Keep the startup fetch out of each command's request history.
+	atcServer.Reset()
 })
 
 var _ = AfterEach(func() {
