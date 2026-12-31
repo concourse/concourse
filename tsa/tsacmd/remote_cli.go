@@ -80,6 +80,7 @@ func (req forwardWorkerRequest) Handle(ctx context.Context, state ConnState, cha
 			lagerctx.WithSession(ctx, "garden-connection"),
 			req.server.gardenRequestTimeout,
 			gardenURL(worker.GardenAddr),
+			req.server.certCache.Store(),
 		),
 		bclient.NewWithHTTPClient(worker.BaggageclaimURL, &http.Client{
 			Transport: mtls.NewClientTransport(req.server.certCache.Store(), &http.Transport{
@@ -317,7 +318,7 @@ func (req reportVolumesRequest) Handle(ctx context.Context, state ConnState, cha
 }
 
 func gardenURL(addr string) string {
-	return fmt.Sprintf("http://%s", addr)
+	return fmt.Sprintf("https://%s", addr)
 }
 
 type getMTLSCertsRequest struct {

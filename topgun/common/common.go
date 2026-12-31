@@ -249,7 +249,7 @@ func Deploy(manifest string, args ...string) {
 		workers := FlyTable("workers", "-d")
 		if len(workers) > 0 {
 			worker := workers[0]
-			WorkerGardenClient = gclient.New(gconn.New("tcp", worker["garden address"]))
+			WorkerGardenClient = newWorkerGardenClient(worker["garden address"])
 			workerBaggageclaimURL = worker["baggageclaim url"]
 		} else {
 			WorkerGardenClient = nil
@@ -343,6 +343,21 @@ func WorkerBaggageclaimClient() baggageclaim.Client {
 	GinkgoHelper()
 	Expect(workerBaggageclaimURL).To(HavePrefix("https://"), "expected a worker with an HTTPS Baggageclaim URL")
 
+	return bclient.NewWithHTTPClient(workerBaggageclaimURL, &http.Client{
+		Transport: mtls.NewClientTransport(workerCertStore(), nil, 0),
+	})
+}
+
+func newWorkerGardenClient(addr string) gclient.Client {
+	GinkgoHelper()
+	dialer := mtls.NewClientDialer(workerCertStore(), &net.Dialer{Timeout: 2 * time.Second}, 0)
+	return gclient.New(gconn.NewWithDialerAndLogger(func(_, _ string) (net.Conn, error) {
+		return dialer.Dial("tcp", addr)
+	}, Logger))
+}
+
+func workerCertStore() *mtls.CertStore {
+	GinkgoHelper()
 	// Fetch mTLS credentials through the same SSH gateway as the deployed worker.
 	data, err := os.ReadFile(varsStorePath())
 	Expect(err).NotTo(HaveOccurred())
@@ -367,13 +382,11 @@ func WorkerBaggageclaimClient() baggageclaim.Client {
 		PrivateKey: workerKey,
 	}
 	client, server, roots, err := gateway.GetMTLSCerts(context.Background())
-	Expect(err).NotTo(HaveOccurred(), "fetching Baggageclaim mTLS certificates from TSA")
+	Expect(err).NotTo(HaveOccurred(), "fetching worker mTLS certificates from TSA")
 
 	store := mtls.NewCertStore()
 	store.Set(client, server, roots)
-	return bclient.NewWithHTTPClient(workerBaggageclaimURL, &http.Client{
-		Transport: mtls.NewClientTransport(store, nil, 0),
-	})
+	return store
 }
 
 func ConcourseClient() concourse.Client {
@@ -408,8 +421,7 @@ func DeleteAllContainers() {
 			continue
 		}
 
-		connection := gconn.New("tcp", worker.GardenAddr)
-		gardenClient := gclient.New(connection)
+		gardenClient := newWorkerGardenClient(worker.GardenAddr)
 		for _, container := range containers {
 			if container.WorkerName == worker.Name {
 				err = gardenClient.Destroy(container.ID)

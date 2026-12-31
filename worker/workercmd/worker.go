@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -124,7 +125,7 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		certStore,
 	)
 
-	gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"))
+	gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"), certStore)
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +156,7 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		logger.Session("garden-connection"),
 		cmd.Guardian.RequestTimeout,
 		cmd.gardenURL(),
+		certStore,
 	)
 
 	baggageclaimClient := bclient.NewWithHTTPClient(
@@ -266,14 +268,18 @@ func (cmd *WorkerCommand) gardenServerIsExternal() bool {
 
 func (cmd *WorkerCommand) gardenAddr() string {
 	if cmd.gardenServerIsExternal() {
-		return cmd.ExternalGardenURL.URL.Host
+		endpoint := cmd.ExternalGardenURL.URL
+		if endpoint.Port() == "" {
+			return net.JoinHostPort(endpoint.Hostname(), "443")
+		}
+		return endpoint.Host
 	}
 
 	return fmt.Sprintf("%s:%d", cmd.BindIP, cmd.BindPort)
 }
 
 func (cmd *WorkerCommand) gardenURL() string {
-	return fmt.Sprintf("http://%s", cmd.gardenAddr())
+	return fmt.Sprintf("https://%s", cmd.gardenAddr())
 }
 
 func (cmd *WorkerCommand) baggageclaimAddr() string {

@@ -9,6 +9,7 @@ import (
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/transport/transportfakes"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/retryhttp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,12 +19,16 @@ import (
 var _ = Describe("stream http client", func() {
 	var (
 		gServer    *ghttp.Server
+		store      *mtls.CertStore
 		ctx        context.Context
 		cancelFunc context.CancelFunc
 	)
 
 	BeforeEach(func() {
-		gServer = ghttp.NewServer()
+		store = newCertStore()
+		gServer = ghttp.NewUnstartedServer()
+		gServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(store, 0)
+		gServer.HTTPTestServer.StartTLS()
 		ctx, cancelFunc = context.WithCancel(context.Background())
 	})
 
@@ -53,6 +58,7 @@ var _ = Describe("stream http client", func() {
 				hostname,
 				retryhttp.NewExponentialBackOffFactory(1*time.Second),
 				1*time.Second,
+				store,
 			)
 
 			client := clientFactory.NewClient()

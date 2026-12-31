@@ -24,6 +24,14 @@ var _ = Describe("Mutual TLS", func() {
 		store = newStore()
 	})
 
+	It("rejects redirects to plaintext HTTP", func() {
+		url := serve(store, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://"+r.Host+"/plaintext", http.StatusFound)
+		})
+		_, err := newClient(store, nil).Get(url)
+		Expect(err).To(MatchError(ContainSubstring("mTLS requires HTTPS")))
+	})
+
 	It("reuses connections until rotation and updates every client sharing the store", func() {
 		url := serve(store, identifyPeer)
 		first := newClient(store, nil)

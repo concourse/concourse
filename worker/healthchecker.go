@@ -26,7 +26,7 @@ type healthChecker struct {
 	gardenAddr       string
 	timeout          time.Duration
 	logger           lager.Logger
-	certStore        *mtls.CertStore
+	client           *http.Client
 }
 
 func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, checkTimeout time.Duration, certStore *mtls.CertStore) healthChecker {
@@ -35,39 +35,17 @@ func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, 
 		baggageclaimAddr: baggageclaimAddr,
 		gardenAddr:       gardenAddr,
 		timeout:          checkTimeout,
-		certStore:        certStore,
+		client:           &http.Client{Transport: mtls.NewClientTransport(certStore, nil, 12*time.Hour)},
 	}
 }
 
-func (h *healthChecker) doGardenRequest(ctx context.Context, url string) error {
-	req, err := http.NewRequest("GET", url, nil)
+func (h *healthChecker) doRequest(ctx context.Context, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 
-	req = req.WithContext(ctx)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-
-	_ = resp.Body.Close()
-	return nil
-}
-
-func (h *healthChecker) doBaggageclaimRequest(ctx context.Context, url string) error {
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return err
-	}
-
-	req = req.WithContext(ctx)
-
-	client := http.Client{
-		Transport: mtls.NewClientTransport(h.certStore, nil, 12*time.Hour),
-	}
-	resp, err := client.Do(req)
+	resp, err := h.client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -89,11 +67,11 @@ func (h *healthChecker) CheckHealth(w http.ResponseWriter, req *http.Request) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
-		gardenErr = h.doGardenRequest(ctx, h.gardenAddr+"/ping")
+		gardenErr = h.doRequest(ctx, h.gardenAddr+"/ping")
 	})
 
 	wg.Go(func() {
-		baggageclaimErr = h.doBaggageclaimRequest(ctx, h.baggageclaimAddr+"/volumes")
+		baggageclaimErr = h.doRequest(ctx, h.baggageclaimAddr+"/volumes")
 	})
 
 	wg.Wait()

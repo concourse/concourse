@@ -36,7 +36,7 @@ var _ = Describe("HijackableClient #Do", func() {
 		fakeHijackableClient = new(retryhttpfakes.FakeHijackableClient)
 		fakeHijackCloser = new(retryhttpfakes.FakeHijackCloser)
 		hijackableClient = transport.NewHijackableClient("some-worker", fakeDB, fakeHijackableClient)
-		requestUrl, err := url.Parse("http://1.2.3.4/something")
+		requestUrl, err := url.Parse("https://1.2.3.4/something")
 		Expect(err).NotTo(HaveOccurred())
 
 		request = http.Request{
@@ -69,6 +69,7 @@ var _ = Describe("HijackableClient #Do", func() {
 		actualRequest := fakeHijackableClient.DoArgsForCall(0)
 		Expect(actualRequest.URL.Host).To(Equal(*savedWorker.GardenAddr()))
 		Expect(actualRequest.URL.Path).To(Equal("/something"))
+		Expect(actualRequest.URL.Scheme).To(Equal("https"))
 	})
 
 	Context("when the lookup of the worker in the db errors", func() {
@@ -123,11 +124,15 @@ var _ = Describe("HijackableClient #Do", func() {
 			fakeHijackableClient.DoReturns(nil, nil, errors.New("some-error"))
 		})
 
-		It("updates cached request host", func() {
+		It("reconnects over HTTPS after the worker address changes", func() {
+			newAddr := "new-worker:7777"
+			savedWorker.GardenAddrReturns(&newAddr)
+			fakeHijackableClient.DoReturns(&http.Response{StatusCode: http.StatusOK}, fakeHijackCloser, nil)
 			Expect(fakeDB.GetWorkerCallCount()).To(Equal(1))
 			_, _, err := hijackableClient.Do(&request)
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
 			Expect(fakeDB.GetWorkerCallCount()).To(Equal(2))
+			Expect(fakeHijackableClient.DoArgsForCall(1).URL.String()).To(Equal("https://new-worker:7777/something"))
 		})
 	})
 })

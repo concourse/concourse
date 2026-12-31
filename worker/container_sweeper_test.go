@@ -2,13 +2,13 @@ package worker_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"os"
 	"time"
 
 	"code.cloudfoundry.org/lager/v3/lagertest"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/worker"
 	"github.com/concourse/concourse/v8/worker/workerfakes"
 
@@ -27,6 +27,7 @@ var _ = Describe("Container Sweeper", func() {
 
 	var (
 		garden *ghttp.Server
+		store  *mtls.CertStore
 
 		testLogger = lagertest.NewTestLogger("container-sweeper")
 
@@ -40,13 +41,13 @@ var _ = Describe("Container Sweeper", func() {
 	)
 
 	BeforeEach(func() {
-		garden = ghttp.NewServer()
+		store = newCertStore()
+		garden = newMTLSServer(store)
 
 		osSignal = make(chan os.Signal)
 		exited = make(chan struct{})
 
-		gardenAddr := fmt.Sprintf("http://%s", garden.Addr())
-		gardenClient = gclient.BasicGardenClientWithRequestTimeout(testLogger, gardenClientTimeoutRequest, gardenAddr)
+		gardenClient = gclient.BasicGardenClientWithRequestTimeout(testLogger, gardenClientTimeoutRequest, garden.URL(), store)
 
 		fakeTSAClient = workerfakes.FakeTSAClient{}
 		fakeTSAClient.ReportContainersReturns(nil)
@@ -66,6 +67,18 @@ var _ = Describe("Container Sweeper", func() {
 		close(osSignal)
 		<-exited
 		garden.Close()
+	})
+
+	Context("when Garden presents an untrusted certificate", func() {
+		BeforeEach(func() {
+			store.Set(newCertStore().Get())
+		})
+
+		It("does not report a misleading empty container list", func() {
+			Eventually(fakeTSAClient.ContainersToDestroyCallCount).Should(BeNumerically(">", 0))
+			Expect(fakeTSAClient.ReportContainersCallCount()).To(BeZero())
+			Expect(garden.ReceivedRequests()).To(BeEmpty())
+		})
 	})
 
 	Context("when garden doesn't respond on DELETE", func() {

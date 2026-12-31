@@ -42,6 +42,7 @@ func (f DefaultFactory) newGardenWorker(logger lager.Logger, dbWorker db.Worker)
 		dbWorker.GardenAddr(),
 		retryhttp.NewExponentialBackOffFactory(f.HTTPRetryTimeout),
 		f.GardenRequestTimeout,
+		f.CertStore,
 	)
 	gClient := gcf.NewClient()
 	bcClient := bclient.New("", transport.NewBaggageclaimRoundTripper(

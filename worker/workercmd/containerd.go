@@ -14,6 +14,7 @@ import (
 	"code.cloudfoundry.org/lager/v3"
 	"code.cloudfoundry.org/localip"
 	concourseCmd "github.com/concourse/concourse/v8/cmd"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/worker/network"
 	"github.com/concourse/concourse/v8/worker/runtime"
 	"github.com/concourse/concourse/v8/worker/runtime/libcontainerd"
@@ -78,6 +79,7 @@ disabled_plugins = [
 // with containerd via the containerdAddr socket.
 func (cmd *WorkerCommand) containerdGardenServerRunner(
 	logger lager.Logger,
+	certStore *mtls.CertStore,
 	containerdAddr string,
 	dnsServers []string,
 ) (ifrit.Runner, error) {
@@ -104,6 +106,7 @@ func (cmd *WorkerCommand) containerdGardenServerRunner(
 	return newGardenServerRunner(
 		"tcp",
 		cmd.bindAddr(),
+		certStore,
 		graceTime,
 		&gardenBackend,
 		logger,
@@ -197,7 +200,7 @@ func (cmd *WorkerCommand) buildUpBackendOpts(logger lager.Logger, cniNetwork run
 
 // containerdRunner spawns a containerd and a Garden server process for use as the container
 // runtime of Concourse.
-func (cmd *WorkerCommand) containerdRunner(logger lager.Logger) (ifrit.Runner, error) {
+func (cmd *WorkerCommand) containerdRunner(logger lager.Logger, certStore *mtls.CertStore) (ifrit.Runner, error) {
 	const sock = "/run/containerd/containerd.sock"
 
 	var (
@@ -265,6 +268,7 @@ func (cmd *WorkerCommand) containerdRunner(logger lager.Logger) (ifrit.Runner, e
 
 	gardenServerRunner, err := cmd.containerdGardenServerRunner(
 		logger,
+		certStore,
 		sock,
 		dnsServers,
 	)

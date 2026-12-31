@@ -31,7 +31,7 @@ var _ = Describe("GardenRoundTripper #RoundTrip", func() {
 		fakeRoundTripper = new(retryhttpfakes.FakeRoundTripper)
 		workerAddr := "some-worker-address"
 		roundTripper = transport.NewGardenRoundTripper("some-worker", &workerAddr, fakeDB, fakeRoundTripper)
-		requestUrl, err := url.Parse("http://1.2.3.4/something")
+		requestUrl, err := url.Parse("https://1.2.3.4/something")
 		Expect(err).NotTo(HaveOccurred())
 
 		request = http.Request{
@@ -55,6 +55,7 @@ var _ = Describe("GardenRoundTripper #RoundTrip", func() {
 		actualRequest := fakeRoundTripper.RoundTripArgsForCall(0)
 		Expect(actualRequest.URL.Host).To(Equal("some-worker-address"))
 		Expect(actualRequest.URL.Path).To(Equal("/something"))
+		Expect(actualRequest.URL.Scheme).To(Equal("https"))
 	})
 
 	It("reuses the request cached host on subsequent calls", func() {

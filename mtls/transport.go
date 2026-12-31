@@ -2,6 +2,7 @@ package mtls
 
 import (
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -38,17 +39,27 @@ func (c *certSet) clientTransport(base *http.Transport) *http.Transport {
 	if t.TLSClientConfig == nil {
 		t.TLSClientConfig = &tls.Config{}
 	}
-	config := t.TLSClientConfig
+	c.configureClient(t.TLSClientConfig)
+	return t
+}
+
+func (c *certSet) configureClient(config *tls.Config) {
 	config.Certificates = []tls.Certificate{c.client}
 	config.GetClientCertificate = nil
 	config.RootCAs = c.roots
 	config.ServerName = serverName
 	config.InsecureSkipVerify = false
 	config.ClientSessionCache = nil
-	return t
 }
 
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A redirect must never downgrade an authenticated request to HTTP.
+	if req.URL.Scheme != "https" {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, errors.New("mTLS requires HTTPS")
+	}
 	return t.currentTransport().RoundTrip(req)
 }
 

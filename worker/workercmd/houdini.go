@@ -6,11 +6,12 @@ import (
 	"path/filepath"
 
 	"code.cloudfoundry.org/lager/v3"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/houdini"
 	"github.com/tedsuo/ifrit"
 )
 
-func (cmd *WorkerCommand) houdiniRunner(logger lager.Logger) (ifrit.Runner, error) {
+func (cmd *WorkerCommand) houdiniRunner(logger lager.Logger, certStore *mtls.CertStore) (ifrit.Runner, error) {
 	depotDir := filepath.Join(cmd.WorkDir.Path(), "containers")
 
 	err := os.MkdirAll(depotDir, 0755)
@@ -23,6 +24,7 @@ func (cmd *WorkerCommand) houdiniRunner(logger lager.Logger) (ifrit.Runner, erro
 	return newGardenServerRunner(
 		"tcp",
 		cmd.bindAddr(),
+		certStore,
 		0,
 		backend,
 		logger,

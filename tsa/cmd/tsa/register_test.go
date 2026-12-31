@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,12 +12,11 @@ import (
 	"time"
 
 	"code.cloudfoundry.org/garden"
-	gclient "code.cloudfoundry.org/garden/client"
-	gconn "code.cloudfoundry.org/garden/client/connection"
 	gfakes "code.cloudfoundry.org/garden/gardenfakes"
 	"code.cloudfoundry.org/lager/v3/lagerctx"
 	"code.cloudfoundry.org/lager/v3/lagertest"
 	"github.com/concourse/concourse/v8/atc"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/tsa"
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	. "github.com/onsi/ginkgo/v2"
@@ -226,7 +226,7 @@ var _ = Describe("Register", func() {
 			registration := <-registered
 			addr := registration.worker.GardenAddr
 
-			gClient := gclient.New(gconn.New("tcp", addr))
+			gClient := gardenClient(addr)
 
 			fakeBackend.CreateReturns(new(gfakes.FakeContainer), nil)
 
@@ -328,7 +328,7 @@ var _ = Describe("Register", func() {
 				By("hitting a slow endpoint on " + registration.worker.BaggageclaimURL)
 				stubbed := false
 				client := &http.Client{
-					Transport: &http.Transport{
+					Transport: mtls.NewClientTransport(certStore, &http.Transport{
 						// disable keepalives so the connection doesn't hang around
 						DisableKeepAlives: true,
 
@@ -346,7 +346,7 @@ var _ = Describe("Register", func() {
 
 							return conn, nil
 						},
-					},
+					}, 0),
 				}
 
 				_, err := client.Get(registration.worker.BaggageclaimURL + "/slow")
@@ -374,7 +374,7 @@ var _ = Describe("Register", func() {
 				By("hitting a slow endpoint on " + registration.worker.BaggageclaimURL)
 				stubbed := false
 				client := &http.Client{
-					Transport: &http.Transport{
+					Transport: mtls.NewClientTransport(certStore, &http.Transport{
 						// disable keepalives so the connection doesn't hang around
 						DisableKeepAlives: true,
 
@@ -392,7 +392,7 @@ var _ = Describe("Register", func() {
 
 							return conn, nil
 						},
-					},
+					}, 0),
 				}
 
 				_, err := client.Get(registration.worker.BaggageclaimURL + "/slow")
@@ -422,10 +422,10 @@ var _ = Describe("Register", func() {
 
 				By("hitting a slow endpoint on " + registration.worker.BaggageclaimURL)
 				client := &http.Client{
-					Transport: &http.Transport{
+					Transport: mtls.NewClientTransport(certStore, &http.Transport{
 						// disable keepalives so the connection doesn't hang around
 						DisableKeepAlives: true,
-					},
+					}, 0),
 				}
 
 				res, err := client.Get(registration.worker.BaggageclaimURL + "/slow")
@@ -462,11 +462,11 @@ var _ = Describe("Register", func() {
 
 					By("opening a connection")
 					client := &http.Client{
-						Transport: &http.Transport{
+						Transport: mtls.NewClientTransport(certStore, &http.Transport{
 							// explicitly enable keepalives, just so the test is more obvious
 							// in keeping a connection open
 							DisableKeepAlives: false,
-						},
+						}, 0),
 					}
 					res, err := client.Get(registration.worker.BaggageclaimURL + "/noop")
 					Expect(err).ToNot(HaveOccurred())
@@ -517,6 +517,23 @@ var _ = Describe("Register", func() {
 			})
 		})
 	}
+
+	Context("when Garden rejects the TSA client certificate", func() {
+		BeforeEach(func() {
+			tsaClient.PrivateKey = globalKey
+			certStore.Set(mtlsClients[0], mtlsServers[0], x509.NewCertPool())
+			baggageclaimServer.RouteToHandler("GET", "/volumes", func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode([]baggageclaim.VolumeResponse{})
+			})
+		})
+
+		It("withholds registration and heartbeats", func() {
+			Eventually(baggageclaimServer.ReceivedRequests, 5*time.Second).ShouldNot(BeEmpty())
+			Consistently(registered, heartbeatInterval).ShouldNot(Receive())
+			Expect(heartbeated).To(BeEmpty())
+			Expect(fakeBackend.ContainersCallCount()).To(Equal(1)) // SetupBomberman only
+		})
+	})
 
 	Context("when the worker is global", func() {
 		BeforeEach(func() {

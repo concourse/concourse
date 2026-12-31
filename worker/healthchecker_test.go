@@ -1,7 +1,6 @@
 package worker_test
 
 import (
-	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -39,6 +38,7 @@ func parseHealthResponse(resp *http.Response) healthResponseBody {
 var _ = Describe("CheckHealth", func() {
 	var (
 		healthchecker *httptest.Server
+		certStore     *mtls.CertStore
 		garden        *ghttp.Server
 		baggageclaim  *ghttp.Server
 
@@ -46,18 +46,11 @@ var _ = Describe("CheckHealth", func() {
 	)
 
 	BeforeEach(func() {
-		now := time.Now()
-		client, server, ca, err := mtls.GenerateServerAndClientCerts(now.Add(-time.Minute), now.Add(time.Hour))
-		Expect(err).NotTo(HaveOccurred())
-		roots := x509.NewCertPool()
-		roots.AddCert(ca)
-		certStore := mtls.NewCertStore()
-		certStore.Set(client, server, roots)
-
-		garden = ghttp.NewServer()
-		baggageclaim = ghttp.NewUnstartedServer()
-		baggageclaim.HTTPTestServer.TLS = mtls.NewServerTLSConfig(certStore, 0)
-		baggageclaim.HTTPTestServer.StartTLS()
+		certStore = newCertStore()
+		garden = newMTLSServer(certStore)
+		bcStore := mtls.NewCertStore()
+		bcStore.Set(certStore.Get())
+		baggageclaim = newMTLSServer(bcStore)
 
 		hc := NewHealthChecker(testLogger,
 			baggageclaim.URL(),
@@ -109,6 +102,21 @@ var _ = Describe("CheckHealth", func() {
 
 		It("makes an underlying request to garden", func() {
 			Expect(garden.ReceivedRequests()).To(HaveLen(1))
+		})
+
+		Context("when Garden rotates to an untrusted CA", func() {
+			BeforeEach(func() {
+				certStore.Set(newCertStore().Get())
+			})
+
+			It("reports an unhealthy Garden without sending a request", func() {
+				Expect(resp.StatusCode).To(Equal(http.StatusServiceUnavailable))
+				body := parseHealthResponse(resp)
+				Expect(body.Garden.Healthy).To(BeFalse())
+				Expect(body.Garden.ResponseError).To(ContainSubstring("x509"))
+				Expect(body.Baggageclaim.Healthy).To(BeTrue())
+				Expect(garden.ReceivedRequests()).To(BeEmpty())
+			})
 		})
 
 		Context("having a very slow baggaclaim", func() {

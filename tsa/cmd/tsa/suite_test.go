@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,8 @@ func TestIntegration(t *testing.T) {
 }
 
 var tsaPath string
+var certStore *mtls.CertStore
+
 var mtlsClients, mtlsServers []tls.Certificate
 var mtlsRoots *x509.CertPool
 var mtlsResponse []byte
@@ -114,19 +117,23 @@ var _ = BeforeEach(func() {
 	fakeBackend = new(gfakes.FakeBackend)
 
 	gardenServer = gserver.New("tcp", gardenAddr, 0, 0, fakeBackend, lagertest.NewTestLogger("garden"))
+	certStore = mtls.NewCertStore()
+	certStore.Set(mtlsClients[0], mtlsServers[0], mtlsRoots)
+	Expect(gardenServer.SetupBomberman()).To(Succeed())
+	listener, err := gardenServer.Listen()
+	Expect(err).NotTo(HaveOccurred())
 	go func() {
 		defer GinkgoRecover()
-		err := gardenServer.ListenAndServe()
-		Expect(err).NotTo(HaveOccurred())
+		Expect(gardenServer.Serve(tls.NewListener(listener, mtls.NewServerTLSConfig(certStore, 0)))).To(Succeed())
 	}()
+	Eventually(gardenClient(gardenAddr).Ping).Should(Succeed())
 
-	apiClient := gclient.New(gconn.New("tcp", gardenAddr))
-	Eventually(apiClient.Ping).Should(Succeed())
-
-	err := gardenServer.SetupBomberman()
-	Expect(err).NotTo(HaveOccurred())
-
-	baggageclaimServer = ghttp.NewServer()
+	// Keep Baggageclaim reachable when a spec changes Garden's trusted CAs.
+	baggageclaimStore := mtls.NewCertStore()
+	baggageclaimStore.Set(certStore.Get())
+	baggageclaimServer = ghttp.NewUnstartedServer()
+	baggageclaimServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(baggageclaimStore, 0)
+	baggageclaimServer.HTTPTestServer.StartTLS()
 
 	atcServer = ghttp.NewServer()
 	authServer = ghttp.NewServer()
@@ -225,6 +232,13 @@ var _ = AfterEach(func() {
 	baggageclaimServer.Close()
 	ginkgomon.Interrupt(tsaProcess)
 })
+
+func gardenClient(addr string) gclient.Client {
+	dialer := mtls.NewClientDialer(certStore, &net.Dialer{Timeout: gardenRequestTimeout}, 0)
+	return gclient.New(gconn.NewWithDialerAndLogger(func(_, _ string) (net.Conn, error) {
+		return dialer.Dial("tcp", addr)
+	}, lagertest.NewTestLogger("garden-client")))
+}
 
 func generateSSHKeypair() (string, string, *rsa.PrivateKey, ssh.PublicKey) {
 	path, err := os.MkdirTemp("", "tsa-key")

@@ -13,3 +13,7 @@ func NewClientTransportWithClock(store *CertStore, base *http.Transport, interva
 func NewServerTLSConfigWithClock(store *CertStore, interval time.Duration, now func() time.Time) *tls.Config {
 	return newServerTLSConfig(newCertCache(store, interval, now))
 }
+
+func NewClientDialerWithClock(store *CertStore, interval time.Duration, now func() time.Time) *ClientDialer {
+	return &ClientDialer{cache: newCertCache(store, interval, now)}
+}

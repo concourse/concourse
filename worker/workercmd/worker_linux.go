@@ -84,7 +84,7 @@ func (cmd WorkerCommand) LessenRequirements(prefix string, command *flags.Comman
 // The runtime is represented as a Ifrit runner that must include a Garden Server process. The Garden server exposes API
 // endpoints that allow the ATC to make container related requests to the worker.
 // The runner may also include additional processes such as the runtime's daemon or a DNS proxy server.
-func (cmd *WorkerCommand) gardenServerRunner(logger lager.Logger) (ifrit.Runner, error) {
+func (cmd *WorkerCommand) gardenServerRunner(logger lager.Logger, certStore *mtls.CertStore) (ifrit.Runner, error) {
 	err := cmd.checkRoot()
 	if err != nil {
 		return nil, err
@@ -99,12 +99,12 @@ func (cmd *WorkerCommand) gardenServerRunner(logger lager.Logger) (ifrit.Runner,
 
 	var runner ifrit.Runner
 
-	switch {
-	case cmd.Runtime == houdiniRuntime:
-		runner, err = cmd.houdiniRunner(logger)
-	case cmd.Runtime == containerdRuntime:
-		runner, err = cmd.containerdRunner(logger)
-	case cmd.Runtime == guardianRuntime:
+	switch cmd.Runtime {
+	case houdiniRuntime:
+		runner, err = cmd.houdiniRunner(logger, certStore)
+	case containerdRuntime:
+		runner, err = cmd.containerdRunner(logger, certStore)
+	case guardianRuntime:
 		runner, err = cmd.guardianRunner(logger)
 	default:
 		err = fmt.Errorf("unsupported Runtime :%s", cmd.Runtime)

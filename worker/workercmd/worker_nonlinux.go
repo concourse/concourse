@@ -34,8 +34,8 @@ func (cmd WorkerCommand) LessenRequirements(prefix string, command *flags.Comman
 	command.FindOptionByLongName(prefix + "baggageclaim-volumes").Required = false
 }
 
-func (cmd *WorkerCommand) gardenServerRunner(logger lager.Logger) (ifrit.Runner, error) {
-	runner, err := cmd.houdiniRunner(logger)
+func (cmd *WorkerCommand) gardenServerRunner(logger lager.Logger, certStore *mtls.CertStore) (ifrit.Runner, error) {
+	runner, err := cmd.houdiniRunner(logger, certStore)
 	if err != nil {
 		return nil, err
 	}
