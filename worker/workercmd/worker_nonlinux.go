@@ -73,3 +73,5 @@ func (cmd *WorkerCommand) worker(_ lager.Logger) (atc.Worker, error) {
 
 	return worker, nil
 }
+
+func (cmd *WorkerCommand) usesGuardian() bool { return false }

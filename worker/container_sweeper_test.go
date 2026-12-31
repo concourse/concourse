@@ -47,7 +47,7 @@ var _ = Describe("Container Sweeper", func() {
 		osSignal = make(chan os.Signal)
 		exited = make(chan struct{})
 
-		gardenClient = gclient.BasicGardenClientWithRequestTimeout(testLogger, gardenClientTimeoutRequest, garden.URL(), store)
+		gardenClient = gclient.BasicGardenClientWithRequestTimeout(testLogger, gardenClientTimeoutRequest, garden.URL(), true, store)
 
 		fakeTSAClient = workerfakes.FakeTSAClient{}
 		fakeTSAClient.ReportContainersReturns(nil)

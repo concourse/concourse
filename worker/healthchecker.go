@@ -22,30 +22,37 @@ type healthResponse struct {
 }
 
 type healthChecker struct {
-	baggageclaimAddr string
-	gardenAddr       string
-	timeout          time.Duration
-	logger           lager.Logger
-	client           *http.Client
+	baggageclaimAddr   string
+	gardenAddr         string
+	timeout            time.Duration
+	logger             lager.Logger
+	gardenClient       *http.Client
+	baggageclaimClient *http.Client
 }
 
-func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, checkTimeout time.Duration, certStore *mtls.CertStore) healthChecker {
+func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, gardenMTLS bool, checkTimeout time.Duration, certStore *mtls.CertStore) healthChecker {
+	secureClient := &http.Client{Transport: mtls.NewClientTransport(certStore, nil, 12*time.Hour)}
+	gardenClient := http.DefaultClient
+	if gardenMTLS {
+		gardenClient = secureClient
+	}
 	return healthChecker{
-		logger:           logger,
-		baggageclaimAddr: baggageclaimAddr,
-		gardenAddr:       gardenAddr,
-		timeout:          checkTimeout,
-		client:           &http.Client{Transport: mtls.NewClientTransport(certStore, nil, 12*time.Hour)},
+		logger:             logger,
+		baggageclaimAddr:   baggageclaimAddr,
+		gardenAddr:         gardenAddr,
+		timeout:            checkTimeout,
+		gardenClient:       gardenClient,
+		baggageclaimClient: secureClient,
 	}
 }
 
-func (h *healthChecker) doRequest(ctx context.Context, url string) error {
+func doRequest(ctx context.Context, client *http.Client, url string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 
-	resp, err := h.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -67,11 +74,11 @@ func (h *healthChecker) CheckHealth(w http.ResponseWriter, req *http.Request) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
-		gardenErr = h.doRequest(ctx, h.gardenAddr+"/ping")
+		gardenErr = doRequest(ctx, h.gardenClient, h.gardenAddr+"/ping")
 	})
 
 	wg.Go(func() {
-		baggageclaimErr = h.doRequest(ctx, h.baggageclaimAddr+"/volumes")
+		baggageclaimErr = doRequest(ctx, h.baggageclaimClient, h.baggageclaimAddr+"/volumes")
 	})
 
 	wg.Wait()

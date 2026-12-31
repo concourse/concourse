@@ -287,3 +287,5 @@ func (cmd *WorkerCommand) worker(logger lager.Logger) (atc.Worker, error) {
 
 	return worker, nil
 }
+
+func (cmd *WorkerCommand) usesGuardian() bool { return cmd.Runtime == guardianRuntime }

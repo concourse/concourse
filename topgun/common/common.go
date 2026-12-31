@@ -246,11 +246,12 @@ func Deploy(manifest string, args ...string) {
 
 		WaitForWorkersToBeRunning(len(JobInstances("worker")) + len(JobInstances("other_worker")))
 
-		workers := FlyTable("workers", "-d")
+		workers, err := ConcourseClient().ListWorkers()
+		Expect(err).NotTo(HaveOccurred())
 		if len(workers) > 0 {
 			worker := workers[0]
-			WorkerGardenClient = newWorkerGardenClient(worker["garden address"])
-			workerBaggageclaimURL = worker["baggageclaim url"]
+			WorkerGardenClient = newWorkerGardenClient(worker.GardenAddr, worker.GardenMTLSSupported)
+			workerBaggageclaimURL = worker.BaggageclaimURL
 		} else {
 			WorkerGardenClient = nil
 		}
@@ -348,8 +349,11 @@ func WorkerBaggageclaimClient() baggageclaim.Client {
 	})
 }
 
-func newWorkerGardenClient(addr string) gclient.Client {
+func newWorkerGardenClient(addr string, useMTLS bool) gclient.Client {
 	GinkgoHelper()
+	if !useMTLS {
+		return gclient.New(gconn.New("tcp", addr))
+	}
 	dialer := mtls.NewClientDialer(workerCertStore(), &net.Dialer{Timeout: 2 * time.Second}, 0)
 	return gclient.New(gconn.NewWithDialerAndLogger(func(_, _ string) (net.Conn, error) {
 		return dialer.Dial("tcp", addr)
@@ -421,7 +425,7 @@ func DeleteAllContainers() {
 			continue
 		}
 
-		gardenClient := newWorkerGardenClient(worker.GardenAddr)
+		gardenClient := newWorkerGardenClient(worker.GardenAddr, worker.GardenMTLSSupported)
 		for _, container := range containers {
 			if container.WorkerName == worker.Name {
 				err = gardenClient.Destroy(container.ID)

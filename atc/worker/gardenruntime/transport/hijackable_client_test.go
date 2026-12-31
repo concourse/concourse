@@ -24,6 +24,7 @@ var _ = Describe("HijackableClient #Do", func() {
 		savedWorker          *dbfakes.FakeWorker
 		savedWorkerAddress   string
 		fakeHijackableClient *retryhttpfakes.FakeHijackableClient
+		secure               *retryhttpfakes.FakeHijackableClient
 		hijackableClient     retryhttp.HijackableClient
 		response             *http.Response
 		err                  error
@@ -34,8 +35,12 @@ var _ = Describe("HijackableClient #Do", func() {
 	BeforeEach(func() {
 		fakeDB = new(transportfakes.FakeTransportDB)
 		fakeHijackableClient = new(retryhttpfakes.FakeHijackableClient)
+		secure = new(retryhttpfakes.FakeHijackableClient)
 		fakeHijackCloser = new(retryhttpfakes.FakeHijackCloser)
-		hijackableClient = transport.NewHijackableClient("some-worker", fakeDB, fakeHijackableClient)
+		worker := new(dbfakes.FakeWorker)
+		worker.NameReturns("some-worker")
+		endpoint := transport.NewGardenEndpoint(worker, fakeDB)
+		hijackableClient = transport.NewHijackableClient(endpoint, fakeHijackableClient, secure)
 		requestUrl, err := url.Parse("https://1.2.3.4/something")
 		Expect(err).NotTo(HaveOccurred())
 
@@ -69,7 +74,7 @@ var _ = Describe("HijackableClient #Do", func() {
 		actualRequest := fakeHijackableClient.DoArgsForCall(0)
 		Expect(actualRequest.URL.Host).To(Equal(*savedWorker.GardenAddr()))
 		Expect(actualRequest.URL.Path).To(Equal("/something"))
-		Expect(actualRequest.URL.Scheme).To(Equal("https"))
+		Expect(actualRequest.URL.Scheme).To(Equal("http"))
 	})
 
 	Context("when the lookup of the worker in the db errors", func() {
@@ -127,12 +132,13 @@ var _ = Describe("HijackableClient #Do", func() {
 		It("reconnects over HTTPS after the worker address changes", func() {
 			newAddr := "new-worker:7777"
 			savedWorker.GardenAddrReturns(&newAddr)
-			fakeHijackableClient.DoReturns(&http.Response{StatusCode: http.StatusOK}, fakeHijackCloser, nil)
+			savedWorker.GardenMTLSSupportedReturns(true)
+			secure.DoReturns(&http.Response{StatusCode: http.StatusOK}, fakeHijackCloser, nil)
 			Expect(fakeDB.GetWorkerCallCount()).To(Equal(1))
 			_, _, err := hijackableClient.Do(&request)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fakeDB.GetWorkerCallCount()).To(Equal(2))
-			Expect(fakeHijackableClient.DoArgsForCall(1).URL.String()).To(Equal("https://new-worker:7777/something"))
+			Expect(secure.DoArgsForCall(0).URL.String()).To(Equal("https://new-worker:7777/something"))
 		})
 	})
 })

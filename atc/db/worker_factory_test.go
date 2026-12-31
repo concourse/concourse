@@ -53,6 +53,30 @@ var _ = Describe("WorkerFactory", func() {
 	})
 
 	Describe("SaveWorker", func() {
+		DescribeTable("persists the Garden capability with the address on registration", func(teamScoped bool) {
+			save := workerFactory.SaveWorker
+			if teamScoped {
+				save = defaultTeam.SaveWorker
+			}
+			for _, supported := range []bool{true, false, true} {
+				atcWorker.GardenMTLSSupported = supported
+				saved, err := save(atcWorker, time.Minute)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(saved.GardenMTLSSupported()).To(Equal(supported))
+
+				found, ok, err := workerFactory.GetWorker(atcWorker.Name)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(ok).To(BeTrue())
+				Expect(found.GardenMTLSSupported()).To(Equal(supported))
+
+				heartbeat := atcWorker
+				heartbeat.GardenMTLSSupported = !supported
+				updated, err := workerFactory.HeartbeatWorker(heartbeat, time.Minute)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(updated.GardenMTLSSupported()).To(Equal(supported))
+			}
+		}, Entry("global", false), Entry("team", true))
+
 		resourceTypeIDs := func(workerName string) map[string]int {
 			ids := map[string]int{}
 			rows, err := psql.Select("w.id", "b.name").

@@ -55,6 +55,7 @@ var _ = Describe("CheckHealth", func() {
 		hc := NewHealthChecker(testLogger,
 			baggageclaim.URL(),
 			garden.URL(),
+			true,
 			100*time.Millisecond,
 			certStore,
 		)

@@ -22,7 +22,7 @@ import (
 	"github.com/onsi/gomega/gbytes"
 )
 
-var _ = Describe("Garden mTLS", func() {
+var _ = DescribeTableSubtree("Garden transport", func(useMTLS bool) {
 	var (
 		addr      string
 		store     *mtls.CertStore
@@ -32,7 +32,9 @@ var _ = Describe("Garden mTLS", func() {
 	)
 
 	BeforeEach(func() {
-		store = newCertStore()
+		if useMTLS {
+			store = newCertStore()
+		}
 		backend = new(gardenfakes.FakeBackend)
 		container = new(gardenfakes.FakeContainer)
 		container.HandleReturns("test")
@@ -44,42 +46,49 @@ var _ = Describe("Garden mTLS", func() {
 		listener, err := s.Listen()
 		Expect(err).NotTo(HaveOccurred())
 		addr = listener.Addr().String()
-		config := mtls.NewServerTLSConfig(store, 0)
-		config.NextProtos = []string{"http/1.1"}
+		if useMTLS {
+			config := mtls.NewServerTLSConfig(store, 0)
+			config.NextProtos = []string{"http/1.1"}
+			listener = tls.NewListener(listener, config)
+		}
 		done := make(chan error, 1)
-		go func() { done <- s.Serve(tls.NewListener(listener, config)) }()
+		go func() { done <- s.Serve(listener) }()
 		DeferCleanup(func() {
 			Expect(s.Stop()).To(Succeed())
 			Eventually(done).Should(Receive(BeNil()))
 		})
 
 		worker := new(dbfakes.FakeWorker)
+		worker.NameReturns("worker")
 		worker.GardenAddrReturns(&addr)
+		worker.GardenMTLSSupportedReturns(useMTLS)
 		db := new(transportfakes.FakeTransportDB)
 		db.GetWorkerReturns(worker, true, nil)
-		client = gclient.NewGardenClientFactory(db, logger, "worker", &addr,
+		client = gclient.NewGardenClientFactory(db, logger, worker,
 			retryhttp.NewExponentialBackOffFactory(time.Second), 3*time.Second, store).NewClient()
 		Expect(client.Ping()).To(Succeed())
 	})
 
-	It("rejects plaintext requests before reaching Garden", func() {
-		resp, err := http.Get("http://" + addr + "/ping")
-		if err == nil {
-			defer resp.Body.Close()
-			Expect(resp.StatusCode).To(Equal(http.StatusBadRequest))
-		}
-		Expect(backend.PingCallCount()).To(Equal(1))
-	})
+	if useMTLS {
+		It("rejects plaintext requests before reaching Garden", func() {
+			resp, err := http.Get("http://" + addr + "/ping")
+			if err == nil {
+				defer resp.Body.Close()
+				Expect(resp.StatusCode).To(Equal(http.StatusBadRequest))
+			}
+			Expect(backend.PingCallCount()).To(Equal(1))
+		})
 
-	It("rejects untrusted servers for regular and hijacked requests", func(ctx SpecContext) {
-		c, err := client.Lookup("test")
-		Expect(err).NotTo(HaveOccurred())
-		store.Set(newCertStore().Get())
-		Expect(client.Ping()).To(MatchError(ContainSubstring("x509")))
-		_, err = c.Run(ctx, garden.ProcessSpec{}, garden.ProcessIO{})
-		Expect(err).To(MatchError(ContainSubstring("x509")))
-		Expect(container.RunCallCount()).To(BeZero())
-	})
+		It("rejects untrusted servers for regular and hijacked requests", func(ctx SpecContext) {
+			c, err := client.Lookup("test")
+			Expect(err).NotTo(HaveOccurred())
+			store.Set(newCertStore().Get())
+			Expect(client.Ping()).To(MatchError(ContainSubstring("x509")))
+			_, err = c.Run(ctx, garden.ProcessSpec{}, garden.ProcessIO{})
+			Expect(err).To(MatchError(ContainSubstring("x509")))
+			Expect(container.RunCallCount()).To(BeZero())
+		})
+	}
 
 	DescribeTable("streams process I/O and exit status", func(ctx SpecContext, attach bool) {
 		c, err := client.Lookup("test")
@@ -141,4 +150,4 @@ var _ = Describe("Garden mTLS", func() {
 		_, err = remote.Wait()
 		Expect(err).To(MatchError(context.Canceled))
 	})
-})
+}, Entry("mTLS", true), Entry("HTTP", false))

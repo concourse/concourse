@@ -203,7 +203,8 @@ var _ = BeforeEach(func() {
 		HostKeys: []ssh.PublicKey{hostPubKey},
 
 		Worker: atc.Worker{
-			Name: "some-worker",
+			GardenMTLSSupported: true,
+			Name:                "some-worker",
 
 			Platform: "linux",
 			Tags:     []string{"some", "tags"},

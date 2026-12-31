@@ -8,6 +8,7 @@ import (
 
 	"code.cloudfoundry.org/garden/routes"
 	"code.cloudfoundry.org/lager/v3"
+	"github.com/concourse/concourse/v8/atc/db"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient/connection"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/transport"
 	"github.com/concourse/concourse/v8/mtls"
@@ -22,27 +23,24 @@ var idleConnTimeoutOverride string
 type GardenClientFactory struct {
 	db                         transport.TransportDB
 	logger                     lager.Logger
-	workerName                 string
-	workerHost                 *string
+	worker                     db.Worker
 	retryBackOffFactory        retryhttp.BackOffFactory
 	streamClientRequestTimeout time.Duration
 	certStore                  *mtls.CertStore
 }
 
 func NewGardenClientFactory(
-	db transport.TransportDB,
+	workerDB transport.TransportDB,
 	logger lager.Logger,
-	workerName string,
-	workerHost *string,
+	worker db.Worker,
 	retryBackOffFactory retryhttp.BackOffFactory,
 	streamClientRequestTimeout time.Duration,
 	certStore *mtls.CertStore,
 ) *GardenClientFactory {
 	return &GardenClientFactory{
-		db:                         db,
+		db:                         workerDB,
 		logger:                     logger,
-		workerName:                 workerName,
-		workerHost:                 workerHost,
+		worker:                     worker,
 		retryBackOffFactory:        retryBackOffFactory,
 		streamClientRequestTimeout: streamClientRequestTimeout,
 		certStore:                  certStore,
@@ -54,31 +52,39 @@ func (gcf *GardenClientFactory) NewClient() Client {
 		DelegateRetryer: &retryhttp.DefaultRetryer{},
 	}
 
+	endpoint := transport.NewGardenEndpoint(gcf.worker, gcf.db)
+	plain := &http.Transport{DisableKeepAlives: true}
+	var secure http.RoundTripper
+	var secureHijacker retryhttp.HijackableClient
+	if gcf.certStore != nil {
+		secure = mtls.NewClientTransport(gcf.certStore, plain, 12*time.Hour)
+		// Hijacked connections bypass http.Transport, so perform the TLS
+		// handshake before retryhttp writes the HTTP/1.1 request.
+		dialer := mtls.NewClientDialer(gcf.certStore, &net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}, 12*time.Hour)
+		secureHijacker = &retryhttp.BasicHijackableClient{
+			Dial:                  dialer.Dial,
+			DoHijackCloserFactory: retryhttp.DefaultDoHijackCloserFactory,
+		}
+	}
+
 	streamClient := &http.Client{
 		Transport: &retryhttp.RetryRoundTripper{
 			Logger:         gcf.logger.Session("retryable-http-client"),
 			BackOffFactory: gcf.retryBackOffFactory,
-			RoundTripper: transport.NewGardenRoundTripper(gcf.workerName, gcf.workerHost, gcf.db,
-				mtls.NewClientTransport(gcf.certStore, &http.Transport{DisableKeepAlives: true}, 12*time.Hour)),
-			Retryer: retryer,
+			RoundTripper:   transport.NewGardenRoundTripper(endpoint, plain, secure),
+			Retryer:        retryer,
 		},
 		Timeout: gcf.streamClientRequestTimeout,
 	}
 
-	// Hijacked connections bypass http.Transport, so perform the TLS
-	// handshake before retryhttp writes the HTTP/1.1 request.
-	dialer := mtls.NewClientDialer(gcf.certStore, &net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}, 12*time.Hour)
 	hijackableClient := &retryhttp.RetryHijackableClient{
-		Logger:         gcf.logger.Session("retry-hijackable-client"),
-		BackOffFactory: gcf.retryBackOffFactory,
-		HijackableClient: transport.NewHijackableClient(gcf.workerName, gcf.db, &retryhttp.BasicHijackableClient{
-			Dial:                  dialer.Dial,
-			DoHijackCloserFactory: retryhttp.DefaultDoHijackCloserFactory,
-		}),
-		Retryer: retryer,
+		Logger:           gcf.logger.Session("retry-hijackable-client"),
+		BackOffFactory:   gcf.retryBackOffFactory,
+		HijackableClient: transport.NewHijackableClient(endpoint, retryhttp.DefaultHijackableClient, secureHijacker),
+		Retryer:          retryer,
 	}
 
 	// the request generator's address doesn't matter because it's overwritten by the worker lookup clients
@@ -92,10 +98,11 @@ func (gcf *GardenClientFactory) NewClient() Client {
 }
 
 // Do not try any client method that requires hijack functionality (streaming logs)!
-func BasicGardenClientWithRequestTimeout(logger lager.Logger, requestTimeout time.Duration, address string, certStore *mtls.CertStore) Client {
+func BasicGardenClientWithRequestTimeout(logger lager.Logger, requestTimeout time.Duration, address string, useMTLS bool, certStore *mtls.CertStore) Client {
 	httpTransport := http.DefaultTransport.(*http.Transport).Clone()
-	// Garden is reached directly on the worker or through the TSA tunnel.
-	httpTransport.Proxy = nil
+	if useMTLS {
+		httpTransport.Proxy = nil
+	}
 	if idleConnTimeoutOverride != "" {
 		timeout, err := time.ParseDuration(idleConnTimeoutOverride)
 		if err != nil {
@@ -104,8 +111,13 @@ func BasicGardenClientWithRequestTimeout(logger lager.Logger, requestTimeout tim
 		httpTransport.IdleConnTimeout = timeout
 	}
 
+	var rt http.RoundTripper = httpTransport
+	if useMTLS {
+		rt = mtls.NewClientTransport(certStore, httpTransport, 12*time.Hour)
+	}
+
 	streamClient := &http.Client{
-		Transport: mtls.NewClientTransport(certStore, httpTransport, 12*time.Hour),
+		Transport: rt,
 		Timeout:   requestTimeout,
 	}
 

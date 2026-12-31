@@ -8,8 +8,9 @@ import (
 
 type Worker struct {
 	// not garden_addr, for backwards-compatibility
-	GardenAddr      string `json:"addr"`
-	BaggageclaimURL string `json:"baggageclaim_url"`
+	GardenAddr          string `json:"addr"`
+	GardenMTLSSupported bool   `json:"garden_mtls_supported"`
+	BaggageclaimURL     string `json:"baggageclaim_url"`
 
 	CertsPath *string `json:"certs_path,omitempty"`
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -80,6 +81,10 @@ func (cmd *WorkerCommand) Execute(args []string) error {
 }
 
 func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
+	if cmd.gardenServerIsExternal() && cmd.ExternalGardenURL.Scheme != "http" && cmd.ExternalGardenURL.Scheme != "https" {
+		return nil, fmt.Errorf("--external-garden-url must use http or https")
+	}
+
 	if cmd.ResourceTypes == "" {
 		cmd.ResourceTypes = flag.Dir(concourseCmd.DiscoverAsset("resource-types"))
 	}
@@ -96,6 +101,11 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		return nil, err
 	}
 
+	gardenURL, useMTLS := cmd.GardenEndpoint()
+	atcWorker.GardenMTLSSupported = useMTLS
+	if !useMTLS {
+		logger.Info("mtls-not-supported-for-garden")
+	}
 	tsaClient := cmd.TSA.Client(atcWorker)
 
 	var (
@@ -125,9 +135,18 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		certStore,
 	)
 
-	gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"), certStore)
-	if err != nil {
-		return nil, err
+	var members grouper.Members
+
+	if !cmd.gardenServerIsExternal() {
+		gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"), certStore)
+		if err != nil {
+			return nil, err
+		}
+
+		members = append(members, grouper.Member{
+			Name:   "garden",
+			Runner: concourseCmd.NewLoggingRunner(logger.Session("garden-runner"), gardenServerRunner),
+		})
 	}
 
 	baggageclaimRunner, err := cmd.baggageclaimRunner(logger.Session("baggageclaim"), certStore)
@@ -138,24 +157,33 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 	healthChecker := worker.NewHealthChecker(
 		logger.Session("healthchecker"),
 		cmd.baggageclaimURL(),
-		cmd.gardenURL(),
+		gardenURL.String(),
+		useMTLS,
 		cmd.HealthCheckTimeout,
 		certStore,
 	)
 
+	// For external HTTPS, terminate TLS at the worker end of the SSH tunnel.
+	// Embedded mTLS is negotiated directly by ATC and TSA.
+	var localGardenTLS *tls.Config
+	if !useMTLS && gardenURL.Scheme == "https" {
+		localGardenTLS = &tls.Config{ServerName: gardenURL.Hostname()}
+	}
 	beaconRunner := worker.NewBeaconRunner(
 		logger.Session("beacon-runner"),
 		tsaClient,
 		cmd.RebalanceInterval,
 		cmd.ConnectionDrainTimeout,
-		cmd.gardenAddr(),
+		gardenURL.Host,
+		localGardenTLS,
 		cmd.baggageclaimAddr(),
 	)
 
 	gardenClient := gclient.BasicGardenClientWithRequestTimeout(
 		logger.Session("garden-connection"),
 		cmd.Guardian.RequestTimeout,
-		cmd.gardenURL(),
+		gardenURL.String(),
+		useMTLS,
 		certStore,
 	)
 
@@ -194,15 +222,6 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		baggageclaimClient,
 		cmd.VolumeSweeperMaxInFlight,
 	)
-
-	var members grouper.Members
-
-	if !cmd.gardenServerIsExternal() {
-		members = append(members, grouper.Member{
-			Name:   "garden",
-			Runner: concourseCmd.NewLoggingRunner(logger.Session("garden-runner"), gardenServerRunner),
-		})
-	}
 
 	members = append(members, grouper.Members{
 		{
@@ -266,20 +285,25 @@ func (cmd *WorkerCommand) gardenServerIsExternal() bool {
 	return cmd.ExternalGardenURL.URL != nil
 }
 
-func (cmd *WorkerCommand) gardenAddr() string {
+// GardenEndpoint returns the local Garden endpoint and whether it uses
+// Concourse mTLS.
+func (cmd *WorkerCommand) GardenEndpoint() (url.URL, bool) {
 	if cmd.gardenServerIsExternal() {
 		endpoint := cmd.ExternalGardenURL.URL
+		host := endpoint.Host
 		if endpoint.Port() == "" {
-			return net.JoinHostPort(endpoint.Hostname(), "443")
+			port := "80"
+			if endpoint.Scheme == "https" {
+				port = "443"
+			}
+			host = net.JoinHostPort(endpoint.Hostname(), port)
 		}
-		return endpoint.Host
+		return url.URL{Scheme: endpoint.Scheme, Host: host}, false
 	}
-
-	return fmt.Sprintf("%s:%d", cmd.BindIP, cmd.BindPort)
-}
-
-func (cmd *WorkerCommand) gardenURL() string {
-	return fmt.Sprintf("https://%s", cmd.gardenAddr())
+	if cmd.usesGuardian() {
+		return url.URL{Scheme: "http", Host: cmd.bindAddr()}, false
+	}
+	return url.URL{Scheme: "https", Host: cmd.bindAddr()}, true
 }
 
 func (cmd *WorkerCommand) baggageclaimAddr() string {

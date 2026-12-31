@@ -38,8 +38,7 @@ func (f DefaultFactory) newGardenWorker(logger lager.Logger, dbWorker db.Worker)
 	gcf := gclient.NewGardenClientFactory(
 		f.DB.WorkerFactory,
 		logger.Session("garden-connection"),
-		dbWorker.Name(),
-		dbWorker.GardenAddr(),
+		dbWorker,
 		retryhttp.NewExponentialBackOffFactory(f.HTTPRetryTimeout),
 		f.GardenRequestTimeout,
 		f.CertStore,

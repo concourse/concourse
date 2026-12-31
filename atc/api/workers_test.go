@@ -44,6 +44,7 @@ var _ = Describe("Workers API", func() {
 				teamWorker1 = new(dbfakes.FakeWorker)
 				gardenAddr1 := "1.2.3.4:7777"
 				teamWorker1.GardenAddrReturns(&gardenAddr1)
+				teamWorker1.GardenMTLSSupportedReturns(true)
 				bcURL1 := "1.2.3.4:8888"
 				teamWorker1.BaggageclaimURLReturns(&bcURL1)
 				teamWorker1.P2PStreamingGroupReturns("group-a")
@@ -86,9 +87,10 @@ var _ = Describe("Workers API", func() {
 
 					Expect(returnedWorkers).To(Equal([]atc.Worker{
 						{
-							GardenAddr:        "1.2.3.4:7777",
-							BaggageclaimURL:   "1.2.3.4:8888",
-							P2PStreamingGroup: "group-a",
+							GardenAddr:          "1.2.3.4:7777",
+							GardenMTLSSupported: true,
+							BaggageclaimURL:     "1.2.3.4:8888",
+							P2PStreamingGroup:   "group-a",
 						},
 						{
 							GardenAddr:      "5.6.7.8:7777",
@@ -126,9 +128,10 @@ var _ = Describe("Workers API", func() {
 
 					Expect(returnedWorkers).To(Equal([]atc.Worker{
 						{
-							GardenAddr:        "1.2.3.4:7777",
-							BaggageclaimURL:   "1.2.3.4:8888",
-							P2PStreamingGroup: "group-a",
+							GardenAddr:          "1.2.3.4:7777",
+							GardenMTLSSupported: true,
+							BaggageclaimURL:     "1.2.3.4:8888",
+							P2PStreamingGroup:   "group-a",
 						},
 						{
 							GardenAddr:      "5.6.7.8:7777",
@@ -185,16 +188,17 @@ var _ = Describe("Workers API", func() {
 		BeforeEach(func() {
 			certsPath = "/some/certs/path"
 			worker = atc.Worker{
-				Name:             "worker-name",
-				GardenAddr:       "1.2.3.4:7777",
-				BaggageclaimURL:  "5.6.7.8:7788",
-				CertsPath:        &certsPath,
-				HTTPProxyURL:     "http://example.com",
-				HTTPSProxyURL:    "https://example.com",
-				NoProxy:          "example.com,127.0.0.1,localhost",
-				ActiveContainers: 2,
-				ActiveVolumes:    10,
-				ActiveTasks:      42,
+				Name:                "worker-name",
+				GardenAddr:          "1.2.3.4:7777",
+				GardenMTLSSupported: true,
+				BaggageclaimURL:     "5.6.7.8:7788",
+				CertsPath:           &certsPath,
+				HTTPProxyURL:        "http://example.com",
+				HTTPSProxyURL:       "https://example.com",
+				NoProxy:             "example.com,127.0.0.1,localhost",
+				ActiveContainers:    2,
+				ActiveVolumes:       10,
+				ActiveTasks:         42,
 				ResourceTypes: []atc.WorkerResourceType{
 					{Type: "some-resource", Image: "some-resource-image"},
 				},
@@ -228,16 +232,17 @@ var _ = Describe("Workers API", func() {
 				Expect(dbWorkerFactory.SaveWorkerCallCount()).To(Equal(1))
 				savedWorker, savedTTL := dbWorkerFactory.SaveWorkerArgsForCall(0)
 				Expect(savedWorker).To(Equal(atc.Worker{
-					GardenAddr:       "1.2.3.4:7777",
-					Name:             "worker-name",
-					BaggageclaimURL:  "5.6.7.8:7788",
-					CertsPath:        &certsPath,
-					HTTPProxyURL:     "http://example.com",
-					HTTPSProxyURL:    "https://example.com",
-					NoProxy:          "example.com,127.0.0.1,localhost",
-					ActiveContainers: 2,
-					ActiveVolumes:    10,
-					ActiveTasks:      42,
+					Name:                "worker-name",
+					GardenAddr:          "1.2.3.4:7777",
+					GardenMTLSSupported: true,
+					BaggageclaimURL:     "5.6.7.8:7788",
+					CertsPath:           &certsPath,
+					HTTPProxyURL:        "http://example.com",
+					HTTPSProxyURL:       "https://example.com",
+					NoProxy:             "example.com,127.0.0.1,localhost",
+					ActiveContainers:    2,
+					ActiveVolumes:       10,
+					ActiveTasks:         42,
 					ResourceTypes: []atc.WorkerResourceType{
 						{Type: "some-resource", Image: "some-resource-image"},
 					},
@@ -264,6 +269,7 @@ var _ = Describe("Workers API", func() {
 			Context("when payload contains team name", func() {
 				BeforeEach(func() {
 					worker.Team = "some-team"
+					worker.GardenMTLSSupported = true
 				})
 
 				Context("when specified team exists", func() {
@@ -276,6 +282,8 @@ var _ = Describe("Workers API", func() {
 
 					It("saves team name in db", func() {
 						Expect(foundTeam.SaveWorkerCallCount()).To(Equal(1))
+						saved, _ := foundTeam.SaveWorkerArgsForCall(0)
+						Expect(saved.GardenMTLSSupported).To(BeTrue())
 					})
 
 					Context("when saving the worker succeeds", func() {
@@ -320,16 +328,17 @@ var _ = Describe("Workers API", func() {
 
 					savedInfo, savedTTL := dbWorkerFactory.SaveWorkerArgsForCall(0)
 					Expect(savedInfo).To(Equal(atc.Worker{
-						GardenAddr:       "1.2.3.4:7777",
-						Name:             "1.2.3.4:7777",
-						BaggageclaimURL:  "5.6.7.8:7788",
-						CertsPath:        &certsPath,
-						HTTPProxyURL:     "http://example.com",
-						HTTPSProxyURL:    "https://example.com",
-						NoProxy:          "example.com,127.0.0.1,localhost",
-						ActiveContainers: 2,
-						ActiveVolumes:    10,
-						ActiveTasks:      42,
+						Name:                "1.2.3.4:7777",
+						GardenAddr:          "1.2.3.4:7777",
+						GardenMTLSSupported: true,
+						BaggageclaimURL:     "5.6.7.8:7788",
+						CertsPath:           &certsPath,
+						HTTPProxyURL:        "http://example.com",
+						HTTPSProxyURL:       "https://example.com",
+						NoProxy:             "example.com,127.0.0.1,localhost",
+						ActiveContainers:    2,
+						ActiveVolumes:       10,
+						ActiveTasks:         42,
 						ResourceTypes: []atc.WorkerResourceType{
 							{Type: "some-resource", Image: "some-resource-image"},
 						},
@@ -352,16 +361,17 @@ var _ = Describe("Workers API", func() {
 
 					savedInfo, savedTTL := dbWorkerFactory.SaveWorkerArgsForCall(0)
 					Expect(savedInfo).To(Equal(atc.Worker{
-						GardenAddr:       "1.2.3.4:7777",
-						Name:             "worker-name",
-						BaggageclaimURL:  "5.6.7.8:7788",
-						CertsPath:        nil,
-						HTTPProxyURL:     "http://example.com",
-						HTTPSProxyURL:    "https://example.com",
-						NoProxy:          "example.com,127.0.0.1,localhost",
-						ActiveContainers: 2,
-						ActiveVolumes:    10,
-						ActiveTasks:      42,
+						Name:                "worker-name",
+						GardenAddr:          "1.2.3.4:7777",
+						GardenMTLSSupported: true,
+						BaggageclaimURL:     "5.6.7.8:7788",
+						CertsPath:           nil,
+						HTTPProxyURL:        "http://example.com",
+						HTTPSProxyURL:       "https://example.com",
+						NoProxy:             "example.com,127.0.0.1,localhost",
+						ActiveContainers:    2,
+						ActiveVolumes:       10,
+						ActiveTasks:         42,
 						ResourceTypes: []atc.WorkerResourceType{
 							{Type: "some-resource", Image: "some-resource-image"},
 						},
@@ -385,16 +395,17 @@ var _ = Describe("Workers API", func() {
 
 					savedInfo, savedTTL := dbWorkerFactory.SaveWorkerArgsForCall(0)
 					Expect(savedInfo).To(Equal(atc.Worker{
-						GardenAddr:       "1.2.3.4:7777",
-						Name:             "worker-name",
-						BaggageclaimURL:  "5.6.7.8:7788",
-						CertsPath:        nil,
-						HTTPProxyURL:     "http://example.com",
-						HTTPSProxyURL:    "https://example.com",
-						NoProxy:          "example.com,127.0.0.1,localhost",
-						ActiveContainers: 2,
-						ActiveVolumes:    10,
-						ActiveTasks:      42,
+						Name:                "worker-name",
+						GardenAddr:          "1.2.3.4:7777",
+						GardenMTLSSupported: true,
+						BaggageclaimURL:     "5.6.7.8:7788",
+						CertsPath:           nil,
+						HTTPProxyURL:        "http://example.com",
+						HTTPSProxyURL:       "https://example.com",
+						NoProxy:             "example.com,127.0.0.1,localhost",
+						ActiveContainers:    2,
+						ActiveVolumes:       10,
+						ActiveTasks:         42,
 						ResourceTypes: []atc.WorkerResourceType{
 							{Type: "some-resource", Image: "some-resource-image"},
 						},
@@ -964,14 +975,16 @@ var _ = Describe("Workers API", func() {
 			fakeWorker.StateReturns(db.WorkerStateRunning)
 			fakeWorker.TeamNameReturns("some-team")
 			fakeWorker.EphemeralReturns(true)
+			fakeWorker.GardenMTLSSupportedReturns(true)
 
 			ttlStr = "30s"
 			ttl, err = time.ParseDuration(ttlStr)
 			Expect(err).NotTo(HaveOccurred())
 
 			worker = atc.Worker{
-				Name:             workerName,
-				ActiveContainers: 2,
+				Name:                workerName,
+				GardenMTLSSupported: true,
+				ActiveContainers:    2,
 			}
 			fakeAccess.IsAuthorizedReturns(true)
 			fakeAccess.IsSystemReturns(true)
@@ -1012,6 +1025,7 @@ var _ = Describe("Workers API", func() {
 				"name": "some-name",
 				"state": "running",
 				"addr": "",
+				"garden_mtls_supported": true,
 				"baggageclaim_url": "",
 				"active_containers": 2,
 				"active_volumes": 10,

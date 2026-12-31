@@ -78,8 +78,10 @@ var _ = Describe("WorkerCache", func() {
 
 		By("updating the worker")
 		atcWorker.ActiveVolumes = 50
+		atcWorker.GardenMTLSSupported = true
 		scenario.Run(builder.WithWorker(atcWorker))
 		Eventually(getWorkerActiveVolumes).Should(ConsistOf(50))
+		Expect(getWorkers()[0].GardenMTLSSupported()).To(BeTrue())
 
 		By("adding a build container")
 		var build db.Build

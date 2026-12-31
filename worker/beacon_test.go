@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"os"
 	"syscall"
@@ -44,6 +45,7 @@ var _ = Describe("Beacon", func() {
 
 			LocalGardenNetwork: "some-garden-network",
 			LocalGardenAddr:    "some-garden-addr",
+			LocalGardenTLS:     &tls.Config{ServerName: "garden.example.com"},
 
 			LocalBaggageclaimNetwork: "some-baggageclaim-network",
 			LocalBaggageclaimAddr:    "some-baggageclaim-addr",
@@ -59,6 +61,7 @@ var _ = Describe("Beacon", func() {
 		_, opts := fakeClient.RegisterArgsForCall(0)
 		Expect(opts.LocalGardenNetwork).To(Equal(beacon.LocalGardenNetwork))
 		Expect(opts.LocalGardenAddr).To(Equal(beacon.LocalGardenAddr))
+		Expect(opts.LocalGardenTLS).To(BeIdenticalTo(beacon.LocalGardenTLS))
 		Expect(opts.LocalBaggageclaimNetwork).To(Equal(beacon.LocalBaggageclaimNetwork))
 		Expect(opts.LocalBaggageclaimAddr).To(Equal(beacon.LocalBaggageclaimAddr))
 	})

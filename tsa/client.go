@@ -65,6 +65,9 @@ type RegisterOptions struct {
 	// The local Garden network and address to forward through the SSH gateway.
 	LocalGardenNetwork string
 	LocalGardenAddr    string
+	// LocalGardenTLS wraps only the worker-to-external-Garden connection.
+	// Embedded Garden mTLS passes through the SSH tunnel unchanged.
+	LocalGardenTLS *tls.Config
 
 	// The local Baggageclaim network and address to forward through the SSH
 	// gateway.
@@ -120,7 +123,7 @@ func (client *Client) Register(ctx context.Context, opts RegisterOptions) error 
 		return err
 	}
 
-	go proxyListenerTo(ctx, gardenListener, opts.LocalGardenNetwork, opts.LocalGardenAddr)
+	go proxyListenerTo(ctx, gardenListener, opts.LocalGardenNetwork, opts.LocalGardenAddr, opts.LocalGardenTLS)
 
 	baggageclaimListener, err := sshClient.Listen("tcp", baggageclaimForwardAddr)
 	if err != nil {
@@ -128,7 +131,7 @@ func (client *Client) Register(ctx context.Context, opts RegisterOptions) error 
 		return err
 	}
 
-	go proxyListenerTo(ctx, baggageclaimListener, opts.LocalBaggageclaimNetwork, opts.LocalBaggageclaimAddr)
+	go proxyListenerTo(ctx, baggageclaimListener, opts.LocalBaggageclaimNetwork, opts.LocalBaggageclaimAddr, nil)
 
 	eventsR, eventsW := io.Pipe()
 	defer eventsW.Close()
@@ -504,18 +507,18 @@ func (client *Client) run(ctx context.Context, sshClient *ssh.Client, command st
 	}
 }
 
-func proxyListenerTo(ctx context.Context, listener net.Listener, network string, addr string) {
+func proxyListenerTo(ctx context.Context, listener net.Listener, network string, addr string, config *tls.Config) {
 	for {
 		remoteConn, err := listener.Accept()
 		if err != nil {
 			break
 		}
 
-		go handleForwardedConn(ctx, remoteConn, network, addr)
+		go handleForwardedConn(ctx, remoteConn, network, addr, config)
 	}
 }
 
-func handleForwardedConn(ctx context.Context, remoteConn net.Conn, network string, addr string) {
+func handleForwardedConn(ctx context.Context, remoteConn net.Conn, network string, addr string, config *tls.Config) {
 	logger := lagerctx.WithSession(ctx, "forward-conn", lager.Data{
 		"network": network,
 		"addr":    addr,
@@ -540,6 +543,19 @@ func handleForwardedConn(ctx context.Context, remoteConn net.Conn, network strin
 		}
 
 		break
+	}
+	if config != nil {
+		// Forward HTTP/1.1 over standard TLS, verifying the original endpoint.
+		conn := tls.Client(localConn, config)
+		handshakeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := conn.HandshakeContext(handshakeCtx)
+		cancel()
+		if err != nil {
+			logger.Error("external-garden-tls-handshake-failed", err)
+			localConn.Close()
+			return
+		}
+		localConn = conn
 	}
 	defer localConn.Close()
 

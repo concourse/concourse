@@ -2,12 +2,15 @@ package main_test
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"time"
 
@@ -518,11 +521,70 @@ var _ = Describe("Register", func() {
 		})
 	}
 
+	DescribeTableSubtree("without Concourse Garden mTLS", func(https bool, invalidName bool, untrusted bool) {
+		BeforeEach(func() {
+			tsaClient.PrivateKey = globalKey
+			tsaClient.Worker.GardenMTLSSupported = false
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/ping" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				io.WriteString(w, `{"handles":[]}`)
+			})
+			var external *httptest.Server
+			if https {
+				external = httptest.NewTLSServer(handler)
+				roots := x509.NewCertPool()
+				if !untrusted {
+					roots.AddCert(external.Certificate())
+				}
+				opts.LocalGardenTLS = &tls.Config{RootCAs: roots, ServerName: "127.0.0.1"}
+				if invalidName {
+					opts.LocalGardenTLS.ServerName = "wrong.example"
+				}
+			} else {
+				external = httptest.NewServer(handler)
+			}
+			DeferCleanup(external.Close)
+			opts.LocalGardenAddr = external.Listener.Addr().String()
+			baggageclaimServer.RouteToHandler("GET", "/volumes", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, "[]")
+			})
+		})
+
+		if invalidName || untrusted {
+			It("does not register when HTTPS verification fails", func() {
+				Eventually(baggageclaimServer.ReceivedRequests, 5*time.Second).ShouldNot(BeEmpty())
+				Consistently(registered, heartbeatInterval).ShouldNot(Receive())
+			})
+			return
+		}
+
+		It("registers, forwards HTTP requests and heartbeats", func() {
+			var reg registration
+			Eventually(registered, 5*time.Second).Should(Receive(&reg))
+			Expect(reg.worker.GardenMTLSSupported).To(BeFalse())
+			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: gardenRequestTimeout}
+			resp, err := client.Get("http://" + reg.worker.GardenAddr + "/ping")
+			Expect(err).NotTo(HaveOccurred())
+			defer resp.Body.Close()
+			Expect(resp.StatusCode).To(Equal(http.StatusNoContent))
+			Eventually(heartbeated, 5*time.Second).Should(Receive(&reg))
+			Expect(reg.worker.GardenMTLSSupported).To(BeFalse())
+		})
+	}, Entry("HTTP", false, false, false),
+		Entry("external HTTPS", true, false, false),
+		Entry("wrong HTTPS hostname", true, true, false),
+		Entry("untrusted HTTPS server", true, false, true))
+
 	Context("when Garden rejects the TSA client certificate", func() {
 		BeforeEach(func() {
 			tsaClient.PrivateKey = globalKey
 			certStore.Set(mtlsClients[0], mtlsServers[0], x509.NewCertPool())
 			baggageclaimServer.RouteToHandler("GET", "/volumes", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode([]baggageclaim.VolumeResponse{})
 			})
 		})
