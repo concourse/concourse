@@ -45,6 +45,11 @@ func (r *runner) Run(signals <-chan os.Signal, ready chan<- struct{}) error {
 				timer.Reset(5 * time.Minute)
 				continue
 			}
+
+			if err := r.dbCerts.DeleteExpiredCerts(); err != nil {
+				r.logger.Error("failed-to-delete-expired-mtls-certs", err)
+			}
+
 			timer.Reset(interval)
 		}
 	}

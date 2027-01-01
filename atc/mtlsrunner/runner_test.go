@@ -46,7 +46,6 @@ var _ = Describe("Runner", func() {
 
 	AfterEach(func() {
 		Expect(dbCerts.RotateCertsCallCount()).To(BeZero())
-		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(BeZero())
 	})
 
 	startATC := func() (*mtls.CertStore, *fakeclock.FakeClock) {
@@ -93,6 +92,31 @@ var _ = Describe("Runner", func() {
 		dbCerts.GetCertsReturns(tls.Certificate{}, tls.Certificate{}, nil, fetchErr)
 		runner := mtlsrunner.NewRunner(lagertest.NewTestLogger("mtls"), fakeclock.NewFakeClock(time.Now()), dbCerts, mtls.NewCertStore())
 		Expect(runner.Refresh()).To(MatchError(fetchErr))
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(BeZero())
+	})
+
+	It("deletes expired certificates after each scheduled refresh and skips startup", func() {
+		_, clock := startATC()
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(BeZero())
+
+		expectRefreshAfter(clock, interval)
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(Equal(1))
+		expectRefreshAfter(clock, interval)
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(Equal(2))
+	})
+
+	It("keeps the refreshed credentials and normal interval when deleting expired certificates fails", func() {
+		store, clock := startATC()
+		newRoots := roots.Clone()
+		dbCerts.GetCertsReturns(client, server, newRoots, nil)
+		dbCerts.DeleteExpiredCertsReturns(errors.New("cleanup failed"))
+
+		expectRefreshAfter(clock, interval)
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(Equal(1))
+		expectCredentials(store, client, server, newRoots)
+
+		expectRefreshAfter(clock, interval)
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(Equal(2))
 	})
 
 	It("refreshes the shared roots and then switches identities independently on each ATC", func() {
@@ -129,11 +153,13 @@ var _ = Describe("Runner", func() {
 		expectRefreshAfter(clock, interval)
 		expectRefreshAfter(clock, 5*time.Minute)
 		expectCredentials(store, client, server, roots)
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(BeZero())
 
 		newRoots := roots.Clone()
 		dbCerts.GetCertsReturns(client, server, newRoots, nil)
 		expectRefreshAfter(clock, 5*time.Minute)
 		expectCredentials(store, client, server, newRoots)
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(Equal(1))
 		expectRefreshAfter(clock, interval)
 	})
 
