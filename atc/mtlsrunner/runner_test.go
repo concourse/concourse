@@ -76,6 +76,18 @@ var _ = Describe("Runner", func() {
 		}).Should(Succeed())
 	}
 
+	expectRefreshAfter := func(clock *fakeclock.FakeClock, delay time.Duration) {
+		GinkgoHelper()
+		calls := dbCerts.GetCertsCallCount()
+		clock.Increment(delay - time.Nanosecond)
+		Expect(clock.WatcherCount()).To(Equal(1))
+		Expect(dbCerts.GetCertsCallCount()).To(Equal(calls))
+
+		clock.Increment(time.Nanosecond)
+		Eventually(clock.WatcherCount).Should(Equal(1))
+		Expect(dbCerts.GetCertsCallCount()).To(Equal(calls + 1))
+	}
+
 	It("returns the initial fetch error to the ATC", func() {
 		fetchErr := errors.New("failed to fetch certificates")
 		dbCerts.GetCertsReturns(tls.Certificate{}, tls.Certificate{}, nil, fetchErr)
@@ -94,33 +106,41 @@ var _ = Describe("Runner", func() {
 		overlap.AddCert(newCA)
 		dbCerts.GetCertsReturns(client, server, overlap, nil)
 
-		firstClock.Increment(interval)
+		expectRefreshAfter(firstClock, interval)
 		expectCredentials(first, client, server, overlap)
 		expectCredentials(second, client, server, roots)
 
-		secondClock.Increment(interval)
+		expectRefreshAfter(secondClock, interval)
 		expectCredentials(second, client, server, overlap)
 
 		dbCerts.GetCertsReturns(newClient, newServer, overlap, nil)
-		secondClock.Increment(interval)
+		expectRefreshAfter(secondClock, interval)
 		expectCredentials(second, newClient, newServer, overlap)
 		expectCredentials(first, client, server, overlap)
 
-		firstClock.Increment(interval)
+		expectRefreshAfter(firstClock, interval)
 		expectCredentials(first, newClient, newServer, overlap)
 		Expect(dbCerts.GetCertsCallCount()).To(Equal(6))
 	})
 
-	It("keeps the published credentials on failure and retries on the next tick", func() {
+	It("keeps the published credentials and retries every five minutes until refresh succeeds", func() {
 		store, clock := startATC()
 		dbCerts.GetCertsReturns(tls.Certificate{}, tls.Certificate{}, nil, errors.New("unavailable"))
-		clock.Increment(interval)
-		Eventually(dbCerts.GetCertsCallCount).Should(Equal(2))
+		expectRefreshAfter(clock, interval)
+		expectRefreshAfter(clock, 5*time.Minute)
 		expectCredentials(store, client, server, roots)
 
 		newRoots := roots.Clone()
 		dbCerts.GetCertsReturns(client, server, newRoots, nil)
-		clock.Increment(interval)
+		expectRefreshAfter(clock, 5*time.Minute)
 		expectCredentials(store, client, server, newRoots)
+		expectRefreshAfter(clock, interval)
+	})
+
+	It("stops while waiting to retry a failed refresh", func() {
+		_, clock := startATC()
+		dbCerts.GetCertsReturns(tls.Certificate{}, tls.Certificate{}, nil, errors.New("unavailable"))
+		expectRefreshAfter(clock, interval)
+		// startATC's cleanup signals the runner and verifies the timer is stopped.
 	})
 })

@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"code.cloudfoundry.org/clock"
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
 	concourseCmd "github.com/concourse/concourse/v8/cmd"
@@ -111,6 +112,7 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 	certStore := mtls.NewCertStore()
 	mtlsRunner := worker.NewMTLSRunner(
 		logger.Session("mtls-runner"),
+		clock.NewClock(),
 		12*time.Hour,
 		tsaClient,
 		certStore,

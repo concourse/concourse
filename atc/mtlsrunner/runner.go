@@ -30,23 +30,27 @@ func NewRunner(logger lager.Logger, clock clock.Clock, dbCertStore db.CertStore,
 }
 
 func (r *runner) Run(signals <-chan os.Signal, ready chan<- struct{}) error {
-	ticker := r.clock.NewTicker(12 * time.Hour)
-	defer ticker.Stop()
+	const interval = 12 * time.Hour
+	timer := r.clock.NewTimer(interval)
+	defer timer.Stop()
 	close(ready)
 
 	for {
 		select {
 		case <-signals:
 			return nil
-		case <-ticker.C():
+		case <-timer.C():
 			if err := r.Refresh(); err != nil {
 				r.logger.Error("failed-to-refresh-mtls-certs", err)
+				timer.Reset(5 * time.Minute)
+				continue
 			}
+			timer.Reset(interval)
 		}
 	}
 }
 
-// Refresh initializes the ATC's local store at startup and replaces it on each tick.
+// Refresh initializes the ATC's local store at startup and replaces it on each successful refresh.
 func (r *runner) Refresh() error {
 	r.logger.Debug("starting")
 	defer r.logger.Debug("finished")

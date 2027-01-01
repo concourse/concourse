@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"code.cloudfoundry.org/clock"
 	"code.cloudfoundry.org/lager/v3"
 	"code.cloudfoundry.org/lager/v3/lagerctx"
 	"github.com/concourse/concourse/v8/mtls"
@@ -13,14 +14,16 @@ import (
 // MTLSRunner fetches and periodically refreshes the worker's mTLS credentials from the TSA.
 type MTLSRunner struct {
 	logger    lager.Logger
+	clock     clock.Clock
 	interval  time.Duration
 	tsaClient TSAClient
 	certStore *mtls.CertStore
 }
 
-func NewMTLSRunner(logger lager.Logger, interval time.Duration, tsaClient TSAClient, certStore *mtls.CertStore) *MTLSRunner {
+func NewMTLSRunner(logger lager.Logger, clock clock.Clock, interval time.Duration, tsaClient TSAClient, certStore *mtls.CertStore) *MTLSRunner {
 	return &MTLSRunner{
 		logger:    logger,
+		clock:     clock,
 		interval:  interval,
 		tsaClient: tsaClient,
 		certStore: certStore,
@@ -55,31 +58,32 @@ func (runner *MTLSRunner) Run(signals <-chan os.Signal, ready chan<- struct{}) e
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(5 * time.Second):
+		case <-runner.clock.After(5 * time.Second):
 		}
 	}
 
+	timer := runner.clock.NewTimer(runner.interval)
+	defer timer.Stop()
 	close(ready)
-
-	ticker := time.NewTicker(runner.interval)
-	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-timer.C():
 			client, server, roots, err := runner.tsaClient.GetMTLSCerts(ctx)
 			if ctx.Err() != nil {
 				return nil
 			}
 			if err != nil {
 				runner.logger.Error("failed-to-get-mtls-certs", err)
+				timer.Reset(5 * time.Minute)
 				continue
 			}
 
 			runner.certStore.Set(client, server, roots)
 			runner.logger.Info("mtls-certs-refreshed")
+			timer.Reset(runner.interval)
 		}
 	}
 }
