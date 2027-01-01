@@ -24,17 +24,14 @@ import (
 
 var _ = DescribeTableSubtree("Garden transport", func(useMTLS bool) {
 	var (
-		addr      string
-		store     *mtls.CertStore
-		client    gclient.Client
-		container *gardenfakes.FakeContainer
-		backend   *gardenfakes.FakeBackend
+		addr        string
+		serverStore *mtls.CertStore
+		client      gclient.Client
+		container   *gardenfakes.FakeContainer
+		backend     *gardenfakes.FakeBackend
 	)
 
 	BeforeEach(func() {
-		if useMTLS {
-			store = newCertStore()
-		}
 		backend = new(gardenfakes.FakeBackend)
 		container = new(gardenfakes.FakeContainer)
 		container.HandleReturns("test")
@@ -46,8 +43,12 @@ var _ = DescribeTableSubtree("Garden transport", func(useMTLS bool) {
 		listener, err := s.Listen()
 		Expect(err).NotTo(HaveOccurred())
 		addr = listener.Addr().String()
+		var clientStore *mtls.CertStore
 		if useMTLS {
-			config := mtls.NewServerTLSConfig(store, 0)
+			clientStore = newCertStore()
+			serverStore = mtls.NewCertStore()
+			serverStore.Set(clientStore.Get())
+			config := mtls.NewServerTLSConfig(serverStore)
 			config.NextProtos = []string{"http/1.1"}
 			listener = tls.NewListener(listener, config)
 		}
@@ -65,7 +66,7 @@ var _ = DescribeTableSubtree("Garden transport", func(useMTLS bool) {
 		db := new(transportfakes.FakeTransportDB)
 		db.GetWorkerReturns(worker, true, nil)
 		client = gclient.NewGardenClientFactory(db, logger, worker,
-			retryhttp.NewExponentialBackOffFactory(time.Second), 3*time.Second, store).NewClient()
+			retryhttp.NewExponentialBackOffFactory(time.Second), 3*time.Second, clientStore).NewClient()
 		Expect(client.Ping()).To(Succeed())
 	})
 
@@ -82,7 +83,7 @@ var _ = DescribeTableSubtree("Garden transport", func(useMTLS bool) {
 		It("rejects untrusted servers for regular and hijacked requests", func(ctx SpecContext) {
 			c, err := client.Lookup("test")
 			Expect(err).NotTo(HaveOccurred())
-			store.Set(newCertStore().Get())
+			serverStore.Set(newCertStore().Get())
 			Expect(client.Ping()).To(MatchError(ContainSubstring("x509")))
 			_, err = c.Run(ctx, garden.ProcessSpec{}, garden.ProcessIO{})
 			Expect(err).To(MatchError(ContainSubstring("x509")))

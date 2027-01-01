@@ -124,7 +124,7 @@ var _ = BeforeEach(func() {
 	Expect(err).NotTo(HaveOccurred())
 	go func() {
 		defer GinkgoRecover()
-		Expect(gardenServer.Serve(tls.NewListener(listener, mtls.NewServerTLSConfig(certStore, 0)))).To(Succeed())
+		Expect(gardenServer.Serve(tls.NewListener(listener, mtls.NewServerTLSConfig(certStore)))).To(Succeed())
 	}()
 	Eventually(gardenClient(gardenAddr).Ping).Should(Succeed())
 
@@ -132,7 +132,7 @@ var _ = BeforeEach(func() {
 	baggageclaimStore := mtls.NewCertStore()
 	baggageclaimStore.Set(certStore.Get())
 	baggageclaimServer = ghttp.NewUnstartedServer()
-	baggageclaimServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(baggageclaimStore, 0)
+	baggageclaimServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(baggageclaimStore)
 	baggageclaimServer.HTTPTestServer.StartTLS()
 
 	atcServer = ghttp.NewServer()
@@ -235,7 +235,7 @@ var _ = AfterEach(func() {
 })
 
 func gardenClient(addr string) gclient.Client {
-	dialer := mtls.NewClientDialer(certStore, &net.Dialer{Timeout: gardenRequestTimeout}, 0)
+	dialer := mtls.NewClientDialer(certStore, &net.Dialer{Timeout: gardenRequestTimeout})
 	return gclient.New(gconn.NewWithDialerAndLogger(func(_, _ string) (net.Conn, error) {
 		return dialer.Dial("tcp", addr)
 	}, lagertest.NewTestLogger("garden-client")))

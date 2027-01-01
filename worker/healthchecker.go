@@ -31,7 +31,7 @@ type healthChecker struct {
 }
 
 func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, gardenMTLS bool, checkTimeout time.Duration, certStore *mtls.CertStore) healthChecker {
-	secureClient := &http.Client{Transport: mtls.NewClientTransport(certStore, nil, 12*time.Hour)}
+	secureClient := &http.Client{Transport: mtls.NewClientTransport(certStore, nil)}
 	gardenClient := http.DefaultClient
 	if gardenMTLS {
 		gardenClient = secureClient

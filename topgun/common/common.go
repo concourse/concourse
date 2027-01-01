@@ -345,7 +345,7 @@ func WorkerBaggageclaimClient() baggageclaim.Client {
 	Expect(workerBaggageclaimURL).To(HavePrefix("https://"), "expected a worker with an HTTPS Baggageclaim URL")
 
 	return bclient.NewWithHTTPClient(workerBaggageclaimURL, &http.Client{
-		Transport: mtls.NewClientTransport(workerCertStore(), nil, 0),
+		Transport: mtls.NewClientTransport(workerCertStore(), nil),
 	})
 }
 
@@ -354,7 +354,7 @@ func newWorkerGardenClient(addr string, useMTLS bool) gclient.Client {
 	if !useMTLS {
 		return gclient.New(gconn.New("tcp", addr))
 	}
-	dialer := mtls.NewClientDialer(workerCertStore(), &net.Dialer{Timeout: 2 * time.Second}, 0)
+	dialer := mtls.NewClientDialer(workerCertStore(), &net.Dialer{Timeout: 2 * time.Second})
 	return gclient.New(gconn.NewWithDialerAndLogger(func(_, _ string) (net.Conn, error) {
 		return dialer.Dial("tcp", addr)
 	}, Logger))

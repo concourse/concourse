@@ -4,7 +4,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"sync/atomic"
-	"time"
 )
 
 // CertStore publishes a complete set of mTLS credentials in one operation.
@@ -39,37 +38,4 @@ func (s *CertStore) Set(client, server tls.Certificate, roots *x509.CertPool) {
 func (s *CertStore) Get() (client, server tls.Certificate, roots *x509.CertPool) {
 	certs := s.current.Load()
 	return certs.client, certs.server, certs.roots
-}
-
-// Each transport or server owns a cache and synchronizes access to it.
-type certCache struct {
-	store       *CertStore
-	interval    time.Duration
-	now         func() time.Time
-	lastChecked time.Time
-	certs       *certSet
-}
-
-func newCertCache(store *CertStore, interval time.Duration, now func() time.Time) certCache {
-	return certCache{
-		store:       store,
-		interval:    interval,
-		now:         now,
-		lastChecked: now(),
-		certs:       store.current.Load(),
-	}
-}
-
-// refresh reports whether a new snapshot replaced the cached credentials.
-func (c *certCache) refresh() bool {
-	if c.interval > 0 {
-		now := c.now()
-		if now.Sub(c.lastChecked) < c.interval {
-			return false
-		}
-		c.lastChecked = now
-	}
-	previous := c.certs
-	c.certs = c.store.current.Load()
-	return c.certs != previous
 }

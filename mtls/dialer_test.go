@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"code.cloudfoundry.org/clock/fakeclock"
 	"github.com/concourse/concourse/v8/mtls"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,7 +24,7 @@ var _ = Describe("ClientDialer", func() {
 
 	BeforeEach(func() {
 		store = newStore()
-		config := mtls.NewServerTLSConfig(store, 0)
+		config := mtls.NewServerTLSConfig(store)
 		config.NextProtos = []string{"http/1.1"}
 		addr = strings.TrimPrefix(serveWithConfig(config, identifyPeer), "https://")
 	})
@@ -47,8 +46,7 @@ var _ = Describe("ClientDialer", func() {
 	}
 
 	It("refreshes credentials on concurrent dials without disrupting active connections", func() {
-		clock := fakeclock.NewFakeClock(time.Now())
-		dialer := mtls.NewClientDialerWithClock(store, time.Hour, clock.Now)
+		dialer := mtls.NewClientDialer(store, nil)
 		previous := mtls.NewCertStore()
 		previous.Set(store.Get())
 		active, err := dialer.Dial("tcp", addr)
@@ -56,11 +54,7 @@ var _ = Describe("ClientDialer", func() {
 		defer active.Close()
 
 		store.Set(newStore().Get())
-		_, err = dialer.Dial("tcp", addr)
-		_, unknown := errors.AsType[x509.UnknownAuthorityError](err)
-		Expect(unknown).To(BeTrue())
 
-		clock.Increment(time.Hour)
 		var wg sync.WaitGroup
 		for range 4 {
 			wg.Go(func() {
@@ -81,7 +75,7 @@ var _ = Describe("ClientDialer", func() {
 		trusted := roots.Clone()
 		trusted.AddCert(server.Certificate())
 		store.Set(client, cert, trusted)
-		_, err := mtls.NewClientDialer(store, nil, 0).Dial("tcp", server.Listener.Addr().String())
+		_, err := mtls.NewClientDialer(store, nil).Dial("tcp", server.Listener.Addr().String())
 		_, mismatch := errors.AsType[x509.HostnameError](err)
 		Expect(mismatch).To(BeTrue(), "expected a hostname error, got %v", err)
 	})

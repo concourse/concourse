@@ -212,7 +212,7 @@ func (cmd *WorkerCommand) workerRunner(
 				// don't let a slow (possibly stuck) baggageclaim server slow down
 				// sweeping too much
 				ResponseHeaderTimeout: 1 * time.Minute,
-			}, 12*time.Hour),
+			}),
 			// we've seen destroy calls to baggageclaim hang and lock gc
 			// gc is periodic so we don't need to retry here, we can rely
 			// on the next sweeper tick.

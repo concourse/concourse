@@ -54,7 +54,7 @@ func (c *trackedConn) Close() error {
 
 func serve(store *mtls.CertStore, handler http.HandlerFunc) string {
 	GinkgoHelper()
-	return serveWithConfig(mtls.NewServerTLSConfig(store, 0), handler)
+	return serveWithConfig(mtls.NewServerTLSConfig(store), handler)
 }
 
 func serveWithConfig(config *tls.Config, handler http.HandlerFunc) string {
@@ -79,12 +79,8 @@ func serveWithConfig(config *tls.Config, handler http.HandlerFunc) string {
 }
 
 func newClient(store *mtls.CertStore, base *http.Transport) *http.Client {
-	return clientWithTransport(mtls.NewClientTransport(store, base, 0))
-}
-
-func clientWithTransport(transport *mtls.Transport) *http.Client {
 	client := &http.Client{
-		Transport: transport,
+		Transport: mtls.NewClientTransport(store, base),
 		Timeout:   5 * time.Second,
 	}
 	DeferCleanup(client.CloseIdleConnections)

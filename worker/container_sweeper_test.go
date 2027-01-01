@@ -26,8 +26,8 @@ var _ = Describe("Container Sweeper", func() {
 	)
 
 	var (
-		garden *ghttp.Server
-		store  *mtls.CertStore
+		garden      *ghttp.Server
+		gardenStore *mtls.CertStore
 
 		testLogger = lagertest.NewTestLogger("container-sweeper")
 
@@ -41,8 +41,10 @@ var _ = Describe("Container Sweeper", func() {
 	)
 
 	BeforeEach(func() {
-		store = newCertStore()
-		garden = newMTLSServer(store)
+		store := newCertStore()
+		gardenStore = mtls.NewCertStore()
+		gardenStore.Set(store.Get())
+		garden = newMTLSServer(gardenStore)
 
 		osSignal = make(chan os.Signal)
 		exited = make(chan struct{})
@@ -71,7 +73,7 @@ var _ = Describe("Container Sweeper", func() {
 
 	Context("when Garden presents an untrusted certificate", func() {
 		BeforeEach(func() {
-			store.Set(newCertStore().Get())
+			gardenStore.Set(newCertStore().Get())
 		})
 
 		It("does not report a misleading empty container list", func() {

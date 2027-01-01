@@ -57,13 +57,13 @@ func (gcf *GardenClientFactory) NewClient() Client {
 	var secure http.RoundTripper
 	var secureHijacker retryhttp.HijackableClient
 	if gcf.certStore != nil {
-		secure = mtls.NewClientTransport(gcf.certStore, plain, 12*time.Hour)
+		secure = mtls.NewClientTransport(gcf.certStore, plain)
 		// Hijacked connections bypass http.Transport, so perform the TLS
 		// handshake before retryhttp writes the HTTP/1.1 request.
 		dialer := mtls.NewClientDialer(gcf.certStore, &net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
-		}, 12*time.Hour)
+		})
 		secureHijacker = &retryhttp.BasicHijackableClient{
 			Dial:                  dialer.Dial,
 			DoHijackCloserFactory: retryhttp.DefaultDoHijackCloserFactory,
@@ -113,7 +113,7 @@ func BasicGardenClientWithRequestTimeout(logger lager.Logger, requestTimeout tim
 
 	var rt http.RoundTripper = httpTransport
 	if useMTLS {
-		rt = mtls.NewClientTransport(certStore, httpTransport, 12*time.Hour)
+		rt = mtls.NewClientTransport(certStore, httpTransport)
 	}
 
 	streamClient := &http.Client{

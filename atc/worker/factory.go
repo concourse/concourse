@@ -51,7 +51,7 @@ func (f DefaultFactory) newGardenWorker(logger lager.Logger, dbWorker db.Worker)
 		mtls.NewClientTransport(f.CertStore, &http.Transport{
 			DisableKeepAlives:     true,
 			ResponseHeaderTimeout: f.BaggageclaimResponseHeaderTimeout,
-		}, 12*time.Hour),
+		}),
 	))
 
 	return gardenruntime.NewWorker(

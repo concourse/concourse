@@ -38,7 +38,7 @@ func parseHealthResponse(resp *http.Response) healthResponseBody {
 var _ = Describe("CheckHealth", func() {
 	var (
 		healthchecker *httptest.Server
-		certStore     *mtls.CertStore
+		gardenStore   *mtls.CertStore
 		garden        *ghttp.Server
 		baggageclaim  *ghttp.Server
 
@@ -46,11 +46,11 @@ var _ = Describe("CheckHealth", func() {
 	)
 
 	BeforeEach(func() {
-		certStore = newCertStore()
-		garden = newMTLSServer(certStore)
-		bcStore := mtls.NewCertStore()
-		bcStore.Set(certStore.Get())
-		baggageclaim = newMTLSServer(bcStore)
+		certStore := newCertStore()
+		gardenStore = mtls.NewCertStore()
+		gardenStore.Set(certStore.Get())
+		garden = newMTLSServer(gardenStore)
+		baggageclaim = newMTLSServer(certStore)
 
 		hc := NewHealthChecker(testLogger,
 			baggageclaim.URL(),
@@ -107,7 +107,7 @@ var _ = Describe("CheckHealth", func() {
 
 		Context("when Garden rotates to an untrusted CA", func() {
 			BeforeEach(func() {
-				certStore.Set(newCertStore().Get())
+				gardenStore.Set(newCertStore().Get())
 			})
 
 			It("reports an unhealthy Garden without sending a request", func() {

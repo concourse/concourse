@@ -49,7 +49,7 @@ func (runner gardenServerRunner) Run(signals <-chan os.Signal, ready chan<- stru
 	if err != nil {
 		return err
 	}
-	config := mtls.NewServerTLSConfig(runner.certStore, 12*time.Hour)
+	config := mtls.NewServerTLSConfig(runner.certStore)
 	// Garden hijacks HTTP/1.1 connections for process streams.
 	config.NextProtos = []string{"http/1.1"}
 	listener = tls.NewListener(listener, config)

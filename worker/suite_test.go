@@ -35,7 +35,7 @@ func newCertStore() *mtls.CertStore {
 func newMTLSServer(store *mtls.CertStore) *ghttp.Server {
 	GinkgoHelper()
 	server := ghttp.NewUnstartedServer()
-	server.HTTPTestServer.TLS = mtls.NewServerTLSConfig(store, 0)
+	server.HTTPTestServer.TLS = mtls.NewServerTLSConfig(store)
 	server.HTTPTestServer.StartTLS()
 	return server
 }

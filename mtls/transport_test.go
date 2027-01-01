@@ -32,6 +32,13 @@ var _ = Describe("Mutual TLS", func() {
 		Expect(err).To(MatchError(ContainSubstring("mTLS requires HTTPS")))
 	})
 
+	It("uses credentials published after construction on the first handshake", func() {
+		url := serve(store, identifyPeer)
+		client := newClient(store, nil)
+		store.Set(newStore().Get())
+		checkPeers(client, url, store)
+	})
+
 	It("reuses connections until rotation and updates every client sharing the store", func() {
 		url := serve(store, identifyPeer)
 		first := newClient(store, nil)

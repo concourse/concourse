@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"time"
 
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/flag"
@@ -81,7 +80,7 @@ func (cmd *BaggageclaimCommand) Runner(logger lager.Logger) (ifrit.Runner, error
 		privilegedNamespacer,
 		unprivilegedNamespacer,
 		cmd.PrivilegedMode != bespec.FullPrivilegedMode,
-		mtls.NewClientTransport(cmd.CertStore, nil, 12*time.Hour),
+		mtls.NewClientTransport(cmd.CertStore, nil),
 	)
 
 	re, err := regexp.Compile(cmd.P2pInterfaceNamePattern)
@@ -102,7 +101,7 @@ func (cmd *BaggageclaimCommand) Runner(logger lager.Logger) (ifrit.Runner, error
 	}
 
 	members := []grouper.Member{
-		{Name: "api", Runner: http_server.NewTLSServer(listenAddr, apiHandler, mtls.NewServerTLSConfig(cmd.CertStore, 12*time.Hour))},
+		{Name: "api", Runner: http_server.NewTLSServer(listenAddr, apiHandler, mtls.NewServerTLSConfig(cmd.CertStore))},
 		{Name: "debug-server", Runner: http_server.New(
 			cmd.debugBindAddr(),
 			http.DefaultServeMux,

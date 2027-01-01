@@ -349,7 +349,7 @@ var _ = Describe("Register", func() {
 
 							return conn, nil
 						},
-					}, 0),
+					}),
 				}
 
 				_, err := client.Get(registration.worker.BaggageclaimURL + "/slow")
@@ -395,7 +395,7 @@ var _ = Describe("Register", func() {
 
 							return conn, nil
 						},
-					}, 0),
+					}),
 				}
 
 				_, err := client.Get(registration.worker.BaggageclaimURL + "/slow")
@@ -428,7 +428,7 @@ var _ = Describe("Register", func() {
 					Transport: mtls.NewClientTransport(certStore, &http.Transport{
 						// disable keepalives so the connection doesn't hang around
 						DisableKeepAlives: true,
-					}, 0),
+					}),
 				}
 
 				res, err := client.Get(registration.worker.BaggageclaimURL + "/slow")
@@ -469,7 +469,7 @@ var _ = Describe("Register", func() {
 							// explicitly enable keepalives, just so the test is more obvious
 							// in keeping a connection open
 							DisableKeepAlives: false,
-						}, 0),
+						}),
 					}
 					res, err := client.Get(registration.worker.BaggageclaimURL + "/noop")
 					Expect(err).ToNot(HaveOccurred())

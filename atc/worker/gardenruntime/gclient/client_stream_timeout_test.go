@@ -28,7 +28,7 @@ var _ = Describe("stream http client", func() {
 	BeforeEach(func() {
 		store = newCertStore()
 		gServer = ghttp.NewUnstartedServer()
-		gServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(store, 0)
+		gServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(store)
 		gServer.HTTPTestServer.StartTLS()
 		ctx, cancelFunc = context.WithCancel(context.Background())
 	})

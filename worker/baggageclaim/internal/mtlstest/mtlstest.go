@@ -27,7 +27,7 @@ func New() *Workers {
 	store := mtls.NewCertStore()
 	store.Set(client, server, roots)
 
-	transport := mtls.NewClientTransport(store, nil, 0)
+	transport := mtls.NewClientTransport(store, nil)
 	DeferCleanup(transport.CloseIdleConnections)
 	return &Workers{Store: store, Transport: transport}
 }
@@ -35,7 +35,7 @@ func New() *Workers {
 func (w *Workers) NewServer(handler http.Handler) *httptest.Server {
 	GinkgoHelper()
 	server := httptest.NewUnstartedServer(handler)
-	server.TLS = mtls.NewServerTLSConfig(w.Store, 0)
+	server.TLS = mtls.NewServerTLSConfig(w.Store)
 	server.StartTLS()
 	DeferCleanup(server.Close)
 	return server
