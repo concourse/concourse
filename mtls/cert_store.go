@@ -19,7 +19,7 @@ type certSet struct {
 	roots          *x509.CertPool
 }
 
-// NewCertStore creates an emtpy store.
+// NewCertStore creates an empty store.
 func NewCertStore() *CertStore {
 	store := &CertStore{}
 	return store

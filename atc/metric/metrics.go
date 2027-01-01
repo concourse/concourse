@@ -578,6 +578,7 @@ var lockTypeNames = map[int]string{
 	lock.LockTypeInMemoryCheckBuildTracking: "InMemoryCheckBuildTracking",
 	lock.LockTypeResourceGet:                "ResourceGet",
 	lock.LockTypeVolumeStreaming:            "VolumeStreaming",
+	lock.LockTypeMTLSCerts:                  "MTLSCerts",
 }
 
 type LockAcquired struct {
