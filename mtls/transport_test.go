@@ -24,6 +24,26 @@ var _ = Describe("Mutual TLS", func() {
 		store = newStore()
 	})
 
+	DescribeTable("sets the TLS handshake timeout and retains it across rotation",
+		func(base *http.Transport, expected time.Duration) {
+			original := base
+			if original == nil {
+				original = http.DefaultTransport.(*http.Transport)
+			}
+			originalTimeout := original.TLSHandshakeTimeout
+
+			transport := mtls.NewClientTransport(store, base)
+			Expect(transport.TLSHandshakeTimeout()).To(Equal(expected))
+
+			store.Set(newStore().Get())
+			Expect(transport.TLSHandshakeTimeout()).To(Equal(expected))
+			Expect(original.TLSHandshakeTimeout).To(Equal(originalTimeout))
+		},
+		Entry("with no base", nil, 30*time.Second),
+		Entry("with a zero timeout", &http.Transport{}, 30*time.Second),
+		Entry("with a custom timeout", &http.Transport{TLSHandshakeTimeout: 7 * time.Second}, 7*time.Second),
+	)
+
 	It("rejects redirects to plaintext HTTP", func() {
 		url := serve(store, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "http://"+r.Host+"/plaintext", http.StatusFound)

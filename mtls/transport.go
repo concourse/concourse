@@ -5,7 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"time"
 )
+
+const defaultTLSHandshakeTimeout = 30 * time.Second
 
 var _ http.RoundTripper = (*Transport)(nil)
 
@@ -19,14 +22,21 @@ type Transport struct {
 }
 
 // NewClientTransport clones base, defaulting to http.DefaultTransport.
+// The TLS handshake timeout defaults to 30 seconds if base is nil or
+// its TLSHandshakeTimeout is zero.
 // It checks the store on every request. Leave DialTLS and DialTLSContext
 // unset so the transport uses the rotating TLSClientConfig.
 func NewClientTransport(store *CertStore, base *http.Transport) *Transport {
+	useDefaultTimeout := base == nil || base.TLSHandshakeTimeout == 0
 	if base == nil {
 		base = http.DefaultTransport.(*http.Transport)
 	}
 	certs := store.current.Load()
-	return &Transport{store: store, certs: certs, transport: certs.clientTransport(base)}
+	t := certs.clientTransport(base)
+	if useDefaultTimeout {
+		t.TLSHandshakeTimeout = defaultTLSHandshakeTimeout
+	}
+	return &Transport{store: store, certs: certs, transport: t}
 }
 
 func (c *certSet) clientTransport(base *http.Transport) *http.Transport {
