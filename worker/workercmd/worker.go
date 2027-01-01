@@ -102,6 +102,10 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		return nil, err
 	}
 
+	if err := os.MkdirAll(cmd.WorkDir.Path(), 0755); err != nil {
+		return nil, fmt.Errorf("create work directory: %w", err)
+	}
+
 	gardenURL, useMTLS := cmd.GardenEndpoint()
 	atcWorker.GardenMTLSSupported = useMTLS
 	if !useMTLS {
