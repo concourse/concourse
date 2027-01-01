@@ -1,9 +1,7 @@
 package workercmd
 
 import (
-	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,11 +9,13 @@ import (
 	"os"
 	"time"
 
+	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
 	concourseCmd "github.com/concourse/concourse/v8/cmd"
 	"github.com/concourse/concourse/v8/flag"
 	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/tracing"
+	"github.com/concourse/concourse/v8/tsa"
 	"github.com/concourse/concourse/v8/worker"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/baggageclaimcmd"
 	bclient "github.com/concourse/concourse/v8/worker/baggageclaim/client"
@@ -106,28 +106,9 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 	if !useMTLS {
 		logger.Info("mtls-not-supported-for-garden")
 	}
+
 	tsaClient := cmd.TSA.Client(atcWorker)
-
-	var (
-		client, server tls.Certificate
-		pool           *x509.CertPool
-	)
-
-	for {
-		var err error
-		client, server, pool, err = tsaClient.GetMTLSCerts(context.Background())
-		if err == nil {
-			logger.Info("mtls-certs-retreived")
-			break
-		}
-
-		logger.Error("failed-to-get-mtls-certs", err)
-		time.Sleep(5 * time.Second)
-	}
-
 	certStore := mtls.NewCertStore()
-	certStore.Set(client, server, pool)
-
 	mtlsRunner := worker.NewMTLSRunner(
 		logger.Session("mtls-runner"),
 		12*time.Hour,
@@ -135,6 +116,36 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		certStore,
 	)
 
+	return grouper.NewOrdered(os.Interrupt, grouper.Members{
+		{
+			Name: "mtls",
+			Runner: concourseCmd.NewLoggingRunner(
+				logger.Session("mtls-runner"),
+				mtlsRunner,
+			),
+		},
+		{
+			Name: "worker",
+			// TLS transports use the CertStore at construction, so build
+			// them only after the mTLS runner has published credentials.
+			Runner: ifrit.RunFunc(func(signals <-chan os.Signal, ready chan<- struct{}) error {
+				runner, err := cmd.workerRunner(logger, tsaClient, certStore, gardenURL, useMTLS)
+				if err != nil {
+					return err
+				}
+				return runner.Run(signals, ready)
+			}),
+		},
+	}), nil
+}
+
+func (cmd *WorkerCommand) workerRunner(
+	logger lager.Logger,
+	tsaClient *tsa.Client,
+	certStore *mtls.CertStore,
+	gardenURL url.URL,
+	useMTLS bool,
+) (ifrit.Runner, error) {
 	var members grouper.Members
 
 	if !cmd.gardenServerIsExternal() {
@@ -253,13 +264,6 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 			Runner: concourseCmd.NewLoggingRunner(
 				logger.Session("beacon-runner"),
 				beaconRunner,
-			),
-		},
-		{
-			Name: "mtls",
-			Runner: concourseCmd.NewLoggingRunner(
-				logger.Session("mtls-runner"),
-				mtlsRunner,
 			),
 		},
 		{

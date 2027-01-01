@@ -10,7 +10,7 @@ import (
 	"github.com/concourse/concourse/v8/mtls"
 )
 
-// MTLSRunner periodically refreshes the worker's mTLS credentials from the TSA.
+// MTLSRunner fetches and periodically refreshes the worker's mTLS credentials from the TSA.
 type MTLSRunner struct {
 	logger    lager.Logger
 	interval  time.Duration
@@ -28,9 +28,6 @@ func NewMTLSRunner(logger lager.Logger, interval time.Duration, tsaClient TSACli
 }
 
 func (runner *MTLSRunner) Run(signals <-chan os.Signal, ready chan<- struct{}) error {
-	ticker := time.NewTicker(runner.interval)
-	defer ticker.Stop()
-
 	ctx, cancel := context.WithCancel(lagerctx.NewContext(context.Background(), runner.logger))
 	defer cancel()
 
@@ -43,7 +40,29 @@ func (runner *MTLSRunner) Run(signals <-chan os.Signal, ready chan<- struct{}) e
 		}
 	}()
 
+	for {
+		client, server, pool, err := runner.tsaClient.GetMTLSCerts(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err == nil {
+			runner.certStore.Set(client, server, pool)
+			runner.logger.Info("mtls-certs-retrieved")
+			break
+		}
+
+		runner.logger.Error("failed-to-get-mtls-certs", err)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(5 * time.Second):
+		}
+	}
+
 	close(ready)
+
+	ticker := time.NewTicker(runner.interval)
+	defer ticker.Stop()
 
 	for {
 		select {

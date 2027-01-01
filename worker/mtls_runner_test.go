@@ -36,20 +36,19 @@ var _ = Describe("MTLS Runner", func() {
 	BeforeEach(func() {
 		interval = 50 * time.Millisecond
 		store = mtls.NewCertStore()
-		store.Set(oldClient, oldServer, oldRoots)
 		tsaClient = new(workerfakes.FakeTSAClient)
+		tsaClient.GetMTLSCertsReturnsOnCall(0, oldClient, oldServer, oldRoots, nil)
 		tsaClient.GetMTLSCertsReturns(newClient, newServer, newRoots, nil)
 	})
 
 	JustBeforeEach(func() {
 		logger := lagertest.NewTestLogger("mtls-runner")
 		process = ifrit.Background(worker.NewMTLSRunner(logger, interval, tsaClient, store))
-		Eventually(process.Ready()).Should(BeClosed())
 	})
 
 	AfterEach(func() {
 		process.Signal(os.Interrupt)
-		Eventually(process.Wait()).Should(Receive(BeNil()))
+		Eventually(process.Wait(), time.Second).Should(Receive(BeNil()))
 	})
 
 	Context("before the first tick", func() {
@@ -57,20 +56,44 @@ var _ = Describe("MTLS Runner", func() {
 			interval = 12 * time.Hour
 		})
 
-		It("becomes ready without fetching the startup credentials again", func() {
-			Consistently(tsaClient.GetMTLSCertsCallCount).Should(BeZero())
+		It("publishes both identities and the trusted roots before becoming ready", func() {
+			Eventually(process.Ready()).Should(BeClosed())
+			Expect(tsaClient.GetMTLSCertsCallCount()).To(Equal(1))
+			client, server, roots := store.Get()
+			Expect(client).To(Equal(oldClient))
+			Expect(server).To(Equal(oldServer))
+			Expect(roots).To(BeIdenticalTo(oldRoots))
+		})
+	})
+
+	Context("when the first certificate request fails", func() {
+		BeforeEach(func() {
+			interval = 12 * time.Hour
+			tsaClient.GetMTLSCertsReturnsOnCall(0, tls.Certificate{}, tls.Certificate{}, nil, errors.New("unavailable"))
+		})
+
+		It("waits for a successful retry before becoming ready", func() {
+			Eventually(tsaClient.GetMTLSCertsCallCount).Should(Equal(1))
+			Consistently(process.Ready()).ShouldNot(BeClosed())
+
+			Eventually(process.Ready(), 10*time.Second).Should(BeClosed())
+			Expect(tsaClient.GetMTLSCertsCallCount()).To(Equal(2))
+			client, server, roots := store.Get()
+			Expect(client).To(Equal(newClient))
+			Expect(server).To(Equal(newServer))
+			Expect(roots).To(BeIdenticalTo(newRoots))
 		})
 	})
 
 	It("replaces both identities and the trusted roots and keeps refreshing", func() {
-		Eventually(tsaClient.GetMTLSCertsCallCount).Should(BeNumerically(">=", 2))
+		Eventually(tsaClient.GetMTLSCertsCallCount).Should(BeNumerically(">=", 3))
 		client, server, roots := store.Get()
 		Expect(client).To(Equal(newClient))
 		Expect(server).To(Equal(newServer))
 		Expect(roots).To(BeIdenticalTo(newRoots))
 	})
 
-	Context("when the TSA is unavailable", func() {
+	Context("when the TSA becomes unavailable after startup", func() {
 		BeforeEach(func() {
 			tsaClient.GetMTLSCertsReturns(tls.Certificate{}, tls.Certificate{}, nil, errors.New("unavailable"))
 		})
@@ -92,7 +115,7 @@ var _ = Describe("MTLS Runner", func() {
 		})
 	})
 
-	Context("when interrupted during a refresh", func() {
+	Context("when interrupted during the initial request", func() {
 		BeforeEach(func() {
 			tsaClient.GetMTLSCertsCalls(func(ctx context.Context) (tls.Certificate, tls.Certificate, *x509.CertPool, error) {
 				<-ctx.Done()
@@ -100,11 +123,30 @@ var _ = Describe("MTLS Runner", func() {
 			})
 		})
 
-		It("cancels the request and stops refreshing", func() {
+		It("cancels the request without becoming ready", func() {
 			Eventually(tsaClient.GetMTLSCertsCallCount).Should(Equal(1))
 			process.Signal(os.Interrupt)
-			Eventually(process.Wait()).Should(Receive(BeNil()))
-			Consistently(tsaClient.GetMTLSCertsCallCount, 2*interval).Should(Equal(1))
+			Eventually(process.Wait(), time.Second).Should(Receive(BeNil()))
+			Expect(process.Ready()).NotTo(BeClosed())
+		})
+	})
+
+	Context("when interrupted during a refresh", func() {
+		BeforeEach(func() {
+			tsaClient.GetMTLSCertsCalls(func(ctx context.Context) (tls.Certificate, tls.Certificate, *x509.CertPool, error) {
+				if tsaClient.GetMTLSCertsCallCount() == 1 {
+					return oldClient, oldServer, oldRoots, nil
+				}
+				<-ctx.Done()
+				return tls.Certificate{}, tls.Certificate{}, nil, ctx.Err()
+			})
+		})
+
+		It("cancels the request and stops refreshing", func() {
+			Eventually(tsaClient.GetMTLSCertsCallCount).Should(Equal(2))
+			process.Signal(os.Interrupt)
+			Eventually(process.Wait(), time.Second).Should(Receive(BeNil()))
+			Consistently(tsaClient.GetMTLSCertsCallCount, 2*interval).Should(Equal(2))
 		})
 	})
 })
