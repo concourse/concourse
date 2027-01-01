@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"code.cloudfoundry.org/clock"
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc"
 	"github.com/concourse/concourse/v8/flag"
@@ -186,7 +187,7 @@ func (cmd *TSACommand) Runner(args []string) (ifrit.Runner, error) {
 
 		// ATC may still be starting. Wait for credentials before accepting workers.
 		certsReady := make(chan struct{})
-		refresh.Go(func() { server.refreshMTLSCerts(ctx, certsReady) })
+		refresh.Go(func() { server.refreshMTLSCerts(ctx, certsReady, clock.NewClock()) })
 		select {
 		case <-signals:
 			return nil
@@ -196,7 +197,7 @@ func (cmd *TSACommand) Runner(args []string) (ifrit.Runner, error) {
 	}), nil
 }
 
-func (s *server) refreshMTLSCerts(ctx context.Context, ready chan<- struct{}) {
+func (s *server) refreshMTLSCerts(ctx context.Context, ready chan<- struct{}, clock clock.Clock) {
 	for {
 		delay := 12 * time.Hour
 		err := s.fetchMTLSCerts(ctx)
@@ -205,16 +206,22 @@ func (s *server) refreshMTLSCerts(ctx context.Context, ready chan<- struct{}) {
 		}
 		if err != nil {
 			s.logger.Error("failed-to-refresh-mtls-certs", err)
-			delay = 5 * time.Minute
+			if ready != nil {
+				delay = 5 * time.Second
+			} else {
+				delay = 5 * time.Minute
+			}
 		} else if ready != nil {
 			close(ready)
 			ready = nil
 		}
 
+		timer := clock.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(delay):
+		case <-timer.C():
 		}
 	}
 }

@@ -5,18 +5,12 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
-	"testing"
 
 	"github.com/concourse/concourse/v8/tsa/tsacmd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"golang.org/x/crypto/ssh"
 )
-
-func TestCmd(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "TSA Cmd Suite")
-}
 
 var _ = Describe("TSA host signer", func() {
 	It("allows only SHA-2 signatures for RSA keys", func() {
