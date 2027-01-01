@@ -73,7 +73,7 @@ func (bcr *BaggageClaimRunner) startProcess() {
 	}
 
 	logger := lagertest.NewTestLogger("baggageclaim")
-	runner, err := cmd.Runner(logger, nil)
+	runner, err := cmd.Runner(logger)
 	Expect(err).NotTo(HaveOccurred())
 
 	bcr.process = ifrit.Background(runner)

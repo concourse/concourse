@@ -5,18 +5,7 @@ import (
 	"os"
 
 	"github.com/tedsuo/ifrit"
-	"github.com/tedsuo/ifrit/sigmon"
 )
-
-func (cmd *BaggageclaimCommand) Execute(args []string) error {
-	logger, _ := cmd.Logger.Logger("baggageclaim")
-	runner, err := cmd.Runner(logger, args)
-	if err != nil {
-		return err
-	}
-
-	return <-ifrit.Invoke(sigmon.New(runner)).Wait()
-}
 
 func (cmd *BaggageclaimCommand) debugBindAddr() string {
 	return fmt.Sprintf("%s:%d", cmd.DebugBindIP, cmd.DebugBindPort)

@@ -262,7 +262,7 @@ func (cmd *WorkerCommand) baggageclaimRunner(logger lager.Logger, certStore *mtl
 
 	cmd.Baggageclaim.CertStore = certStore
 
-	return cmd.Baggageclaim.Runner(logger, nil)
+	return cmd.Baggageclaim.Runner(logger)
 }
 
 func (cmd *WorkerCommand) worker(logger lager.Logger) (atc.Worker, error) {
