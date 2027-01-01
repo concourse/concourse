@@ -22,7 +22,6 @@ import (
 
 var _ = Describe("Privileges", func() {
 	var (
-		runner *BaggageClaimRunner
 		client baggageclaim.Client
 
 		baseVolume   baggageclaim.Volume
@@ -79,7 +78,7 @@ var _ = Describe("Privileges", func() {
 		maxUID = uidgid.MustGetMaxValidUID()
 		maxGID = uidgid.MustGetMaxValidGID()
 
-		runner = NewRunner(baggageClaimPath, "naive")
+		runner := NewRunner("naive")
 		runner.Start()
 
 		client = runner.Client()
@@ -97,8 +96,6 @@ var _ = Describe("Privileges", func() {
 	AfterEach(func() {
 		err := os.RemoveAll(linkSentinel)
 		Expect(err).NotTo(HaveOccurred())
-		runner.Stop()
-		runner.Cleanup()
 	})
 
 	Describe("creating an unprivileged copy", func() {

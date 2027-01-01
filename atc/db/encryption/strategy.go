@@ -9,6 +9,8 @@ var ErrDataIsNotEncrypted = errors.New("failed to decrypt data that is not encry
 
 //counterfeiter:generate . Strategy
 type Strategy interface {
+	// Make sure to add any tables+columns that you encrypt to the
+	// migration/encryption.go file.
 	Encrypt([]byte) (string, *string, error)
 	Decrypt(string, *string) ([]byte, error)
 }

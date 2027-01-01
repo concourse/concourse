@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"code.cloudfoundry.org/clock"
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc"
 	"github.com/concourse/concourse/v8/flag"
@@ -125,11 +127,6 @@ func (cmd *TSACommand) Runner(args []string) (ifrit.Runner, error) {
 		Scopes:       cmd.Scopes,
 	}
 
-	ctx := context.Background()
-
-	tokenSource := authConfig.TokenSource(ctx)
-	httpClient := oauth2.NewClient(ctx, tokenSource)
-
 	server := &server{
 		logger:               logger,
 		heartbeatInterval:    cmd.HeartbeatInterval,
@@ -137,7 +134,6 @@ func (cmd *TSACommand) Runner(args []string) (ifrit.Runner, error) {
 		atcEndpointPicker:    atcEndpointPicker,
 		forwardHost:          cmd.PeerAddress,
 		config:               config,
-		httpClient:           httpClient,
 		sessionTeam:          sessionAuthTeam,
 		gardenRequestTimeout: cmd.GardenRequestTimeout,
 	}
@@ -179,7 +175,79 @@ func (cmd *TSACommand) Runner(args []string) (ifrit.Runner, error) {
 		}
 	}()
 
-	return serverRunner{logger, server, listenAddr}, nil
+	runner := serverRunner{logger, server, listenAddr}
+	return ifrit.RunFunc(func(signals <-chan os.Signal, ready chan<- struct{}) error {
+		var refresh sync.WaitGroup
+		defer refresh.Wait()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		tokenCtx := context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: 30 * time.Second})
+		server.httpClient = oauth2.NewClient(ctx, authConfig.TokenSource(tokenCtx))
+
+		// ATC may still be starting. Wait for credentials before accepting workers.
+		certsReady := make(chan struct{})
+		refresh.Go(func() { server.refreshMTLSCerts(ctx, certsReady, clock.NewClock()) })
+		select {
+		case <-signals:
+			return nil
+		case <-certsReady:
+			return runner.Run(signals, ready)
+		}
+	}), nil
+}
+
+func (s *server) refreshMTLSCerts(ctx context.Context, ready chan<- struct{}, clock clock.Clock) {
+	for {
+		delay := 12 * time.Hour
+		err := s.fetchMTLSCerts(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			s.logger.Error("failed-to-refresh-mtls-certs", err)
+			if ready != nil {
+				delay = 5 * time.Second
+			} else {
+				delay = 5 * time.Minute
+			}
+		} else if ready != nil {
+			close(ready)
+			ready = nil
+		}
+
+		timer := clock.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C():
+		}
+	}
+}
+
+func (s *server) fetchMTLSCerts(ctx context.Context) error {
+	req, err := s.atcEndpointPicker.Pick().CreateRequest(atc.GetMTLSCerts, nil, nil)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	resp, err := s.httpClient.Do(req.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status fetching mTLS certificates: %d", resp.StatusCode)
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+
+	return s.certCache.Update(data)
 }
 
 func (cmd *TSACommand) constructLogger() (lager.Logger, *lager.ReconfigurableSink) {

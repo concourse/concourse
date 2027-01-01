@@ -27,6 +27,7 @@ var _ = Describe("Web Command", func() {
 	var (
 		hostKeyFile    string
 		hostPubKeyFile string
+		bindPort       string
 
 		concourseCommand *exec.Cmd
 		concourseProcess ifrit.Process
@@ -41,6 +42,7 @@ var _ = Describe("Web Command", func() {
 
 		postgresRunner.CreateEmptyTestDB()
 
+		bindPort = strconv.Itoa(8080 + GinkgoParallelProcess())
 		concourseCommand = exec.Command(
 			concoursePath,
 			"web",
@@ -51,13 +53,12 @@ var _ = Describe("Web Command", func() {
 			"--main-team-local-user", "test",
 			"--add-local-user", "test:test",
 			"--debug-bind-port", strconv.Itoa(8000+GinkgoParallelProcess()),
-			"--bind-port", strconv.Itoa(8080+GinkgoParallelProcess()),
+			"--bind-port", bindPort,
 			"--tsa-bind-port", strconv.Itoa(2222+GinkgoParallelProcess()),
 			"--client-id", "client-id",
 			"--client-secret", "client-secret",
 			"--tsa-client-id", "tsa-client-id",
 			"--tsa-client-secret", "tsa-client-secret",
-			"--tsa-token-url", "http://localhost/token",
 		)
 	})
 
@@ -116,9 +117,12 @@ var _ = Describe("Web Command", func() {
 			Eventually(concourseRunner.Buffer(), "30s", "2s").Should(gbytes.Say("tsa.listening"))
 		})
 
-		Context("with CONCOURSE_SYSTEM_CLAIM_KEY is not set to 'aud'", func() {
+		Context("with CONCOURSE_SYSTEM_CLAIM_KEY set to 'iss'", func() {
 			BeforeEach(func() {
-				concourseCommand.Env = append(concourseCommand.Env, "CONCOURSE_SYSTEM_CLAIM_KEY=not-aud")
+				concourseCommand.Env = append(concourseCommand.Env,
+					"CONCOURSE_SYSTEM_CLAIM_KEY=iss",
+					"CONCOURSE_SYSTEM_CLAIM_VALUE=http://127.0.0.1:"+bindPort+"/sky/issuer",
+				)
 			})
 
 			It("starts atc", func() {

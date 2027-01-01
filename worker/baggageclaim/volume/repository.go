@@ -58,7 +58,8 @@ var _ Repository = (*repository)(nil)
 type repository struct {
 	filesystem Filesystem
 
-	locker LockManager
+	locker    LockManager
+	p2pClient *http.Client
 
 	gzipStreamer Streamer
 	zstdStreamer Streamer
@@ -75,8 +76,16 @@ func NewRepository(
 	privilegedNamespacer uidgid.Namespacer,
 	unprivilegedNamespacer uidgid.Namespacer,
 	namespacePrivilegedVolumes bool,
+	p2pTransport http.RoundTripper,
 ) Repository {
 	return &repository{
+		p2pClient: &http.Client{
+			Transport: p2pTransport,
+			// Only send volume data to the validated stream-in endpoint.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		filesystem:                 filesystem,
 		locker:                     locker,
 		namespacePrivilegedVolumes: namespacePrivilegedVolumes,
@@ -653,6 +662,20 @@ func (repo *repository) StreamP2pOut(ctx context.Context,
 	isPrivileged = isPrivileged && !repo.namespacePrivilegedVolumes
 
 	reader, writer := io.Pipe()
+	// What the HTTP transport reads from the pipe is what goes to the
+	// destination, so count it there.
+	sent := &countingReader{ReadCloser: reader}
+	defer func() { span.SetAttributes(attribute.Int64("streamed-bytes", sent.count.Load())) }()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, streamInURL, sent)
+	if err != nil {
+		logger.Error("failed-to-create-p2p-stream-in-request", err)
+		return 0, err
+	}
+	if req.URL.Scheme != "https" {
+		return 0, errors.New("p2p stream-in requires HTTPS")
+	}
+
 	go func() {
 		var err error
 		switch encoding {
@@ -674,21 +697,9 @@ func (repo *repository) StreamP2pOut(ctx context.Context,
 		writer.Close()
 	}()
 
-	// What the HTTP transport reads from the pipe is what goes to the
-	// destination, so count it there.
-	sent := &countingReader{ReadCloser: reader}
-	defer func() { span.SetAttributes(attribute.Int64("streamed-bytes", sent.count.Load())) }()
-
-	client := &http.Client{}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, streamInURL, sent)
-	if err != nil {
-		logger.Error("failed-to-create-p2p-stream-in-request", err)
-		return 0, err
-	}
-
 	req.Header.Set("Content-Encoding", string(encoding))
 	tracing.Inject(ctx, propagation.HeaderCarrier(req.Header))
-	resp, err := client.Do(req)
+	resp, err := repo.p2pClient.Do(req)
 	if err != nil {
 		return sent.count.Load(), err
 	}
@@ -794,11 +805,12 @@ func (w *LimitedReader) Read(p []byte) (int, error) {
 		return w.underlying.Read(p)
 	}
 
-	n, err := w.underlying.Read(p)
-	if err != nil {
-		return n, err
+	if w.lastErr != nil {
+		return 0, w.lastErr
 	}
 
+	// An HTTP request body can return the last bytes together with io.EOF.
+	n, err := w.underlying.Read(p)
 	w.read += n
 
 	if w.read > w.limit {
@@ -806,7 +818,7 @@ func (w *LimitedReader) Read(p []byte) (int, error) {
 		return n - (w.read - w.limit), w.lastErr
 	}
 
-	return n, nil
+	return n, err
 }
 
 func NewLimitedReader(limit int, reader io.Reader) *LimitedReader {

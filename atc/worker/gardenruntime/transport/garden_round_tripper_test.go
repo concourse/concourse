@@ -19,8 +19,10 @@ import (
 var _ = Describe("GardenRoundTripper #RoundTrip", func() {
 	var (
 		request          http.Request
+		endpoint         *transport.GardenEndpoint
 		fakeDB           *transportfakes.FakeTransportDB
 		fakeRoundTripper *retryhttpfakes.FakeRoundTripper
+		plain            *retryhttpfakes.FakeRoundTripper
 		roundTripper     http.RoundTripper
 		response         *http.Response
 		err              error
@@ -29,9 +31,16 @@ var _ = Describe("GardenRoundTripper #RoundTrip", func() {
 	BeforeEach(func() {
 		fakeDB = new(transportfakes.FakeTransportDB)
 		fakeRoundTripper = new(retryhttpfakes.FakeRoundTripper)
+		plain = new(retryhttpfakes.FakeRoundTripper)
+		plain.RoundTripReturns(&http.Response{StatusCode: http.StatusOK}, nil)
 		workerAddr := "some-worker-address"
-		roundTripper = transport.NewGardenRoundTripper("some-worker", &workerAddr, fakeDB, fakeRoundTripper)
-		requestUrl, err := url.Parse("http://1.2.3.4/something")
+		worker := new(dbfakes.FakeWorker)
+		worker.NameReturns("some-worker")
+		worker.GardenAddrReturns(&workerAddr)
+		worker.GardenMTLSSupportedReturns(true)
+		endpoint = transport.NewGardenEndpoint(worker, fakeDB)
+		roundTripper = transport.NewGardenRoundTripper(endpoint, plain, fakeRoundTripper)
+		requestUrl, err := url.Parse("https://1.2.3.4/something")
 		Expect(err).NotTo(HaveOccurred())
 
 		request = http.Request{
@@ -55,6 +64,7 @@ var _ = Describe("GardenRoundTripper #RoundTrip", func() {
 		actualRequest := fakeRoundTripper.RoundTripArgsForCall(0)
 		Expect(actualRequest.URL.Host).To(Equal("some-worker-address"))
 		Expect(actualRequest.URL.Path).To(Equal("/something"))
+		Expect(actualRequest.URL.Scheme).To(Equal("https"))
 	})
 
 	It("reuses the request cached host on subsequent calls", func() {
@@ -87,12 +97,30 @@ var _ = Describe("GardenRoundTripper #RoundTrip", func() {
 			Expect(fakeDB.GetWorkerCallCount()).To(Equal(0))
 
 			_, err := roundTripper.RoundTrip(&request)
-			Expect(err).To(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
 
 			Expect(fakeDB.GetWorkerCallCount()).To(Equal(1))
-			Expect(fakeRoundTripper.RoundTripCallCount()).To(Equal(2))
-			actualRequest = fakeRoundTripper.RoundTripArgsForCall(1)
+			Expect(fakeRoundTripper.RoundTripCallCount()).To(Equal(1))
+			actualRequest = plain.RoundTripArgsForCall(0)
+			Expect(actualRequest.URL.Scheme).To(Equal("http"))
 			Expect(actualRequest.URL.Host).To(Equal("some-new-worker-address"))
+		})
+
+		It("refreshes the address and protocol for process streams and subsequent requests", func() {
+			Expect(err).To(HaveOccurred())
+			hijacker := new(retryhttpfakes.FakeHijackableClient)
+			hijacker.DoReturns(&http.Response{StatusCode: http.StatusSwitchingProtocols}, nil, nil)
+			client := transport.NewHijackableClient(endpoint, hijacker, nil)
+			_, _, err := client.Do(&request)
+			Expect(err).NotTo(HaveOccurred())
+			stream := hijacker.DoArgsForCall(0)
+			Expect(stream.URL.String()).To(Equal("http://some-new-worker-address/something"))
+			Expect(stream.Host).To(Equal("some-new-worker-address"))
+
+			_, err = roundTripper.RoundTrip(&request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plain.RoundTripArgsForCall(0).URL).To(Equal(stream.URL))
+			Expect(fakeDB.GetWorkerCallCount()).To(Equal(1))
 		})
 
 		Context("when the lookup of the worker in the db errors", func() {

@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 
 	"github.com/concourse/concourse/v8/tsa"
 )
@@ -15,6 +17,8 @@ type TSAClient interface {
 	Land(context.Context) error
 	Retire(context.Context) error
 	Delete(context.Context) error
+
+	GetMTLSCerts(context.Context) (tls.Certificate, tls.Certificate, *x509.CertPool, error)
 
 	ReportContainers(context.Context, []string) error
 	ContainersToDestroy(context.Context) ([]string, error)

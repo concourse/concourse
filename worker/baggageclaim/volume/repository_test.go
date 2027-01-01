@@ -6,14 +6,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"testing/iotest"
 
 	"github.com/concourse/concourse/v8/go-archive/tgzfs"
 
 	"github.com/concourse/concourse/v8/tracing"
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
+	"github.com/concourse/concourse/v8/worker/baggageclaim/internal/mtlstest"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/uidgid/uidgidfakes"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume/volumefakes"
@@ -32,6 +33,7 @@ var _ = Describe("Repository", func() {
 		fakePrivilegedNamespacer   *uidgidfakes.FakeNamespacer
 		fakeUnprivilegedNamespacer *uidgidfakes.FakeNamespacer
 
+		workers    *mtlstest.Workers
 		repository volume.Repository
 	)
 
@@ -41,12 +43,14 @@ var _ = Describe("Repository", func() {
 		fakePrivilegedNamespacer = new(uidgidfakes.FakeNamespacer)
 		fakeUnprivilegedNamespacer = new(uidgidfakes.FakeNamespacer)
 
+		workers = mtlstest.New()
 		repository = volume.NewRepository(
 			fakeFilesystem,
 			fakeLocker,
 			fakePrivilegedNamespacer,
 			fakeUnprivilegedNamespacer,
 			false,
+			workers.Transport,
 		)
 	})
 
@@ -1159,7 +1163,6 @@ var _ = Describe("Repository", func() {
 		const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 		var (
-			server             *httptest.Server
 			streamedBytes      int64
 			streamErr          error
 			serverCalled       bool
@@ -1173,17 +1176,11 @@ var _ = Describe("Repository", func() {
 			tempFilePath = filepath.Join(GinkgoT().TempDir(), "StreamP2pOutTest")
 		})
 
-		AfterEach(func() {
-			if server != nil {
-				server.Close()
-			}
-		})
-
 		JustBeforeEach(func() {
 			serverCalled = false
 			serverReadBytes = nil
 			serverTraceparent = ""
-			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := workers.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(serverResponseCode)
 				serverCalled = true
 				serverTraceparent = r.Header.Get("traceparent")
@@ -1615,6 +1612,18 @@ var _ = Describe("LimitedReader", func() {
 		It("should read the whole content", func() {
 			Expect(readErr).ToNot(HaveOccurred())
 			Expect(readBytes).To(Equal(10))
+		})
+	})
+	Context("when the last read returns data and EOF together", func() {
+		BeforeEach(func() {
+			buffer.WriteString("1234567890")
+			limitReader = volume.NewLimitedReader(6, iotest.DataErrReader(buffer))
+		})
+
+		It("counts the final bytes against the limit", func() {
+			Expect(readBytes).To(Equal(6))
+			Expect(readErr).To(MatchError(volume.ErrExceedStreamLimit{Limit: 6}))
+			Expect(limitReader.LastError()).To(Equal(readErr))
 		})
 	})
 	Context("when hit limit", func() {

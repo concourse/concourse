@@ -1,16 +1,22 @@
 package workercmd
 
 import (
+	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
-	"github.com/concourse/concourse/v8"
+	"code.cloudfoundry.org/clock"
+	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
 	concourseCmd "github.com/concourse/concourse/v8/cmd"
 	"github.com/concourse/concourse/v8/flag"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/tracing"
+	"github.com/concourse/concourse/v8/tsa"
 	"github.com/concourse/concourse/v8/worker"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/baggageclaimcmd"
 	bclient "github.com/concourse/concourse/v8/worker/baggageclaim/client"
@@ -76,6 +82,10 @@ func (cmd *WorkerCommand) Execute(args []string) error {
 }
 
 func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
+	if cmd.gardenServerIsExternal() && cmd.ExternalGardenURL.Scheme != "http" && cmd.ExternalGardenURL.Scheme != "https" {
+		return nil, fmt.Errorf("--external-garden-url must use http or https")
+	}
+
 	if cmd.ResourceTypes == "" {
 		cmd.ResourceTypes = flag.Dir(concourseCmd.DiscoverAsset("resource-types"))
 	}
@@ -87,14 +97,76 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		return nil, err
 	}
 
-	atcWorker, gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"))
+	atcWorker, err := cmd.worker(logger)
 	if err != nil {
 		return nil, err
 	}
 
-	atcWorker.Version = concourse.WorkerVersion
+	if err := os.MkdirAll(cmd.WorkDir.Path(), 0755); err != nil {
+		return nil, fmt.Errorf("create work directory: %w", err)
+	}
 
-	baggageclaimRunner, err := cmd.baggageclaimRunner(logger.Session("baggageclaim"))
+	gardenURL, useMTLS := cmd.GardenEndpoint()
+	atcWorker.GardenMTLSSupported = useMTLS
+	if !useMTLS {
+		logger.Info("mtls-not-supported-for-garden")
+	}
+
+	tsaClient := cmd.TSA.Client(atcWorker)
+	certStore := mtls.NewCertStore()
+	mtlsRunner := worker.NewMTLSRunner(
+		logger.Session("mtls-runner"),
+		clock.NewClock(),
+		12*time.Hour,
+		tsaClient,
+		certStore,
+	)
+
+	return grouper.NewOrdered(os.Interrupt, grouper.Members{
+		{
+			Name: "mtls",
+			Runner: concourseCmd.NewLoggingRunner(
+				logger.Session("mtls-runner"),
+				mtlsRunner,
+			),
+		},
+		{
+			Name: "worker",
+			// TLS transports use the CertStore at construction, so build
+			// them only after the mTLS runner has published credentials.
+			Runner: ifrit.RunFunc(func(signals <-chan os.Signal, ready chan<- struct{}) error {
+				runner, err := cmd.workerRunner(logger, tsaClient, certStore, gardenURL, useMTLS)
+				if err != nil {
+					return err
+				}
+				return runner.Run(signals, ready)
+			}),
+		},
+	}), nil
+}
+
+func (cmd *WorkerCommand) workerRunner(
+	logger lager.Logger,
+	tsaClient *tsa.Client,
+	certStore *mtls.CertStore,
+	gardenURL url.URL,
+	useMTLS bool,
+) (ifrit.Runner, error) {
+	var members grouper.Members
+
+	if !cmd.gardenServerIsExternal() {
+		gardenServerRunner, err := cmd.gardenServerRunner(logger.Session("garden"), certStore)
+		if err != nil {
+			return nil, err
+		}
+
+		members = append(members, grouper.Member{
+			Name:   "garden",
+			Runner: concourseCmd.NewLoggingRunner(logger.Session("garden-runner"), gardenServerRunner),
+		})
+	}
+
+	baggageclaimRunner, err := cmd.baggageclaimRunner(logger.Session("baggageclaim"), certStore)
 	if err != nil {
 		return nil, err
 	}
@@ -102,25 +174,34 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 	healthChecker := worker.NewHealthChecker(
 		logger.Session("healthchecker"),
 		cmd.baggageclaimURL(),
-		cmd.gardenURL(),
+		gardenURL.String(),
+		useMTLS,
 		cmd.HealthCheckTimeout,
+		certStore,
 	)
 
-	tsaClient := cmd.TSA.Client(atcWorker)
-
+	// For external HTTPS, terminate TLS at the worker end of the SSH tunnel.
+	// Embedded mTLS is negotiated directly by ATC and TSA.
+	var localGardenTLS *tls.Config
+	if !useMTLS && gardenURL.Scheme == "https" {
+		localGardenTLS = &tls.Config{ServerName: gardenURL.Hostname()}
+	}
 	beaconRunner := worker.NewBeaconRunner(
 		logger.Session("beacon-runner"),
 		tsaClient,
 		cmd.RebalanceInterval,
 		cmd.ConnectionDrainTimeout,
-		cmd.gardenAddr(),
+		gardenURL.Host,
+		localGardenTLS,
 		cmd.baggageclaimAddr(),
 	)
 
 	gardenClient := gclient.BasicGardenClientWithRequestTimeout(
 		logger.Session("garden-connection"),
 		cmd.Guardian.RequestTimeout,
-		cmd.gardenURL(),
+		gardenURL.String(),
+		useMTLS,
+		certStore,
 	)
 
 	baggageclaimClient := bclient.NewWithHTTPClient(
@@ -131,11 +212,11 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		// we don't want a retry loop to block up sweeping and prevent the worker
 		// from existing.
 		&http.Client{
-			Transport: &http.Transport{
+			Transport: mtls.NewClientTransport(certStore, &http.Transport{
 				// don't let a slow (possibly stuck) baggageclaim server slow down
 				// sweeping too much
 				ResponseHeaderTimeout: 1 * time.Minute,
-			},
+			}),
 			// we've seen destroy calls to baggageclaim hang and lock gc
 			// gc is periodic so we don't need to retry here, we can rely
 			// on the next sweeper tick.
@@ -158,15 +239,6 @@ func (cmd *WorkerCommand) Runner(args []string) (ifrit.Runner, error) {
 		baggageclaimClient,
 		cmd.VolumeSweeperMaxInFlight,
 	)
-
-	var members grouper.Members
-
-	if !cmd.gardenServerIsExternal() {
-		members = append(members, grouper.Member{
-			Name:   "garden",
-			Runner: concourseCmd.NewLoggingRunner(logger.Session("garden-runner"), gardenServerRunner),
-		})
-	}
 
 	members = append(members, grouper.Members{
 		{
@@ -223,16 +295,25 @@ func (cmd *WorkerCommand) gardenServerIsExternal() bool {
 	return cmd.ExternalGardenURL.URL != nil
 }
 
-func (cmd *WorkerCommand) gardenAddr() string {
+// GardenEndpoint returns the local Garden endpoint and whether it uses
+// Concourse mTLS.
+func (cmd *WorkerCommand) GardenEndpoint() (url.URL, bool) {
 	if cmd.gardenServerIsExternal() {
-		return cmd.ExternalGardenURL.URL.Host
+		endpoint := cmd.ExternalGardenURL.URL
+		host := endpoint.Host
+		if endpoint.Port() == "" {
+			port := "80"
+			if endpoint.Scheme == "https" {
+				port = "443"
+			}
+			host = net.JoinHostPort(endpoint.Hostname(), port)
+		}
+		return url.URL{Scheme: endpoint.Scheme, Host: host}, false
 	}
-
-	return fmt.Sprintf("%s:%d", cmd.BindIP, cmd.BindPort)
-}
-
-func (cmd *WorkerCommand) gardenURL() string {
-	return fmt.Sprintf("http://%s", cmd.gardenAddr())
+	if cmd.usesGuardian() {
+		return url.URL{Scheme: "http", Host: cmd.bindAddr()}, false
+	}
+	return url.URL{Scheme: "https", Host: cmd.bindAddr()}, true
 }
 
 func (cmd *WorkerCommand) baggageclaimAddr() string {
@@ -240,7 +321,7 @@ func (cmd *WorkerCommand) baggageclaimAddr() string {
 }
 
 func (cmd *WorkerCommand) baggageclaimURL() string {
-	return fmt.Sprintf("http://%s", cmd.baggageclaimAddr())
+	return fmt.Sprintf("https://%s", cmd.baggageclaimAddr())
 }
 
 func (cmd *WorkerCommand) workerName() (string, error) {

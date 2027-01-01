@@ -79,6 +79,7 @@ var (
 	logger                  *lagertest.TestLogger
 	fakeClock               *fakeclock.FakeClock
 	dbSigningKeyFactory     *dbfakes.FakeSigningKeyFactory
+	dbCertStore             *dbfakes.FakeCertStore
 
 	constructedEventHandler *fakeEventHandlerFactory
 
@@ -124,6 +125,7 @@ var _ = BeforeEach(func() {
 	dbWall = new(dbfakes.FakeWall)
 	dbComponentFactory = new(dbfakes.FakeComponentFactory)
 	dbSigningKeyFactory = new(dbfakes.FakeSigningKeyFactory)
+	dbCertStore = new(dbfakes.FakeCertStore)
 
 	interceptTimeoutFactory = new(containerserverfakes.FakeInterceptTimeoutFactory)
 	interceptTimeout = new(containerserverfakes.FakeInterceptTimeout)
@@ -263,6 +265,7 @@ func newApiTestServer(opts ...apiConfigOpt) *httptest.Server {
 		dbWall,
 		fakeClock,
 		dbSigningKeyFactory,
+		dbCertStore,
 	)
 
 	Expect(err).NotTo(HaveOccurred())

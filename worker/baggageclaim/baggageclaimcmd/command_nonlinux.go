@@ -10,6 +10,7 @@ import (
 
 	"code.cloudfoundry.org/lager/v3"
 	"github.com/concourse/concourse/v8/flag"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/api"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/uidgid"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume"
@@ -19,7 +20,8 @@ import (
 )
 
 type BaggageclaimCommand struct {
-	Logger flag.Lager
+	Logger    flag.Lager
+	CertStore *mtls.CertStore `no-flag:"true"`
 
 	BindIP   flag.IP `long:"bind-ip"   default:"127.0.0.1" description:"IP address on which to listen for API traffic."`
 	BindPort uint16  `long:"bind-port" default:"7788"      description:"Port on which to listen for API traffic."`
@@ -30,14 +32,14 @@ type BaggageclaimCommand struct {
 	P2pInterfaceNamePattern string `long:"p2p-interface-name-pattern" default:"eth0" description:"Regular expression to match a network interface for p2p streaming"`
 	P2pInterfaceFamily      int    `long:"p2p-interface-family" default:"4" choice:"4" choice:"6" description:"4 for IPv4 and 6 for IPv6"`
 
-	VolumesDir flag.Dir `long:"volumes" required:"true" description:"Directory in which to place volume data."`
+	VolumesDir flag.Dir `long:"volumes" description:"Directory in which to place volume data."`
 
 	OverlaysDir string `long:"overlays-dir" description:"Path to directory in which to store overlay data"`
 
 	Driver string `long:"driver" default:"detect" choice:"detect" choice:"naive" description:"Driver to use for managing volumes."`
 }
 
-func (cmd *BaggageclaimCommand) Runner(logger lager.Logger, args []string) (ifrit.Runner, error) {
+func (cmd *BaggageclaimCommand) Runner(logger lager.Logger) (ifrit.Runner, error) {
 	listenAddr := fmt.Sprintf("%s:%d", cmd.BindIP.IP, cmd.BindPort)
 
 	locker := volume.NewLockManager()
@@ -66,6 +68,7 @@ func (cmd *BaggageclaimCommand) Runner(logger lager.Logger, args []string) (ifri
 		uidgid.NoopNamespacer{},
 		uidgid.NoopNamespacer{},
 		false,
+		mtls.NewClientTransport(cmd.CertStore, nil),
 	)
 
 	re, err := regexp.Compile(cmd.P2pInterfaceNamePattern)
@@ -86,7 +89,7 @@ func (cmd *BaggageclaimCommand) Runner(logger lager.Logger, args []string) (ifri
 	}
 
 	members := []grouper.Member{
-		{Name: "api", Runner: http_server.New(listenAddr, apiHandler)},
+		{Name: "api", Runner: http_server.NewTLSServer(listenAddr, apiHandler, mtls.NewServerTLSConfig(cmd.CertStore))},
 		{Name: "debug-server", Runner: http_server.New(
 			cmd.debugBindAddr(),
 			http.DefaultServeMux,

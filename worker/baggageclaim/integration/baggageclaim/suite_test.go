@@ -2,32 +2,26 @@ package integration_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
+	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
-	"code.cloudfoundry.org/lager/v3"
 	"code.cloudfoundry.org/lager/v3/lagertest"
+	"github.com/concourse/concourse/v8/flag"
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
+	"github.com/concourse/concourse/v8/worker/baggageclaim/baggageclaimcmd"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/client"
+	"github.com/concourse/concourse/v8/worker/baggageclaim/internal/mtlstest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/tedsuo/ifrit"
-	ginkgomon "github.com/tedsuo/ifrit/ginkgomon_v2"
-
-	"github.com/onsi/gomega/gexec"
 )
 
-var logger lager.Logger
 var ctx = context.Background()
-var baggageClaimPath string
 
 func TestIntegration(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -38,101 +32,94 @@ func TestIntegration(t *testing.T) {
 	RunSpecs(t, "Baggage Claim Suite")
 }
 
-type suiteData struct {
-	BaggageClaimPath string
-}
-
-var _ = SynchronizedBeforeSuite(func() []byte {
-	bcPath, err := gexec.Build("github.com/concourse/concourse/v8/worker/baggageclaim/cmd/baggageclaim", "-buildvcs=false")
-	Expect(err).NotTo(HaveOccurred())
-
-	data, err := json.Marshal(suiteData{
-		BaggageClaimPath: bcPath,
-	})
-	Expect(err).NotTo(HaveOccurred())
-
-	return data
-}, func(data []byte) {
-	var suiteData suiteData
-	err := json.Unmarshal(data, &suiteData)
-	Expect(err).NotTo(HaveOccurred())
-
-	logger = lagertest.NewTestLogger("test")
-	baggageClaimPath = suiteData.BaggageClaimPath
-})
-
-var _ = SynchronizedAfterSuite(func() {}, func() {
-	gexec.CleanupBuildArtifacts()
-})
-
 type BaggageClaimRunner struct {
-	path      string
+	workers   *mtlstest.Workers
 	process   ifrit.Process
-	port      int
+	port      uint16
 	volumeDir string
 	driver    string
 }
 
-func NewRunner(path string, driver string) *BaggageClaimRunner {
-	port := 7788 + GinkgoParallelProcess()
-
-	volumeDir, err := os.MkdirTemp("", fmt.Sprintf("baggageclaim_volume_dir_%d", GinkgoParallelProcess()))
-	Expect(err).NotTo(HaveOccurred())
-
-	err = os.Mkdir(filepath.Join(volumeDir, "overlays"), 0700)
-	Expect(err).NotTo(HaveOccurred())
-
+func NewRunner(driver string) *BaggageClaimRunner {
+	GinkgoHelper()
 	return &BaggageClaimRunner{
-		path:      path,
-		port:      port,
-		volumeDir: volumeDir,
+		workers:   mtlstest.New(),
+		port:      uint16(7788 + GinkgoParallelProcess()),
+		volumeDir: GinkgoT().TempDir(),
 		driver:    driver,
 	}
 }
 
 func (bcr *BaggageClaimRunner) Start() {
-	runner := ginkgomon.New(ginkgomon.Config{
-		Name: "baggageclaim",
-		Command: exec.Command(
-			bcr.path,
-			"--log-level", "debug",
-			"--bind-port", strconv.Itoa(bcr.port),
-			"--debug-bind-port", strconv.Itoa(8099+GinkgoParallelProcess()),
-			"--volumes", bcr.volumeDir,
-			"--driver", bcr.driver,
-			"--overlays-dir", filepath.Join(bcr.volumeDir, "overlays"),
-		),
-		StartCheck: "baggageclaim.listening",
-	})
+	GinkgoHelper()
+	DeferCleanup(bcr.Stop)
+	bcr.startProcess()
+}
 
-	bcr.process = ginkgomon.Invoke(runner)
+func (bcr *BaggageClaimRunner) startProcess() {
+	GinkgoHelper()
+	loopback := flag.IP{IP: net.IPv4(127, 0, 0, 1)}
+	cmd := baggageclaimcmd.BaggageclaimCommand{
+		CertStore:               bcr.workers.Store,
+		BindIP:                  loopback,
+		BindPort:                bcr.port,
+		DebugBindIP:             loopback,
+		DebugBindPort:           uint16(8099 + GinkgoParallelProcess()),
+		VolumesDir:              flag.Dir(bcr.volumeDir),
+		OverlaysDir:             filepath.Join(bcr.volumeDir, "overlays"),
+		Driver:                  bcr.driver,
+		P2pInterfaceNamePattern: "eth0",
+		P2pInterfaceFamily:      4,
+	}
+
+	logger := lagertest.NewTestLogger("baggageclaim")
+	runner, err := cmd.Runner(logger)
+	Expect(err).NotTo(HaveOccurred())
+
+	bcr.process = ifrit.Background(runner)
+	// Baggageclaim logs readiness without closing the outer ifrit ready channel.
+	defer logger.Buffer().CancelDetects()
+	select {
+	case <-logger.Buffer().Detect(`baggageclaim\.listening`):
+	case err := <-bcr.process.Wait():
+		bcr.process = nil
+		Fail(fmt.Sprintf("Baggageclaim exited before becoming ready: %v", err))
+	case <-time.After(10 * time.Second):
+		Fail("Timed out waiting for Baggageclaim to start")
+	}
 }
 
 func (bcr *BaggageClaimRunner) Stop() {
-	bcr.process.Signal(os.Kill)
-	Eventually(bcr.process.Wait()).Should(Receive())
+	GinkgoHelper()
+	if bcr.process == nil {
+		return
+	}
+	bcr.process.Signal(os.Interrupt)
+	select {
+	case err := <-bcr.process.Wait():
+		bcr.process = nil
+		Expect(err).NotTo(HaveOccurred())
+	case <-time.After(10 * time.Second):
+		Fail("Timed out waiting for Baggageclaim to stop")
+	}
 }
 
 func (bcr *BaggageClaimRunner) Bounce() {
+	GinkgoHelper()
 	bcr.Stop()
-	bcr.Start()
+	bcr.startProcess()
 }
 
-func (bcr *BaggageClaimRunner) Cleanup() {
-	err := os.RemoveAll(bcr.volumeDir)
-	Expect(err).NotTo(HaveOccurred())
+func (bcr *BaggageClaimRunner) URL() string {
+	return fmt.Sprintf("https://127.0.0.1:%d", bcr.port)
 }
 
 func (bcr *BaggageClaimRunner) Client() baggageclaim.Client {
-	return client.New(fmt.Sprintf("http://localhost:%d", bcr.port), &http.Transport{DisableKeepAlives: true})
+	return client.New(bcr.URL(), bcr.workers.Transport)
 }
 
 func (bcr *BaggageClaimRunner) VolumeDir() string {
 	return bcr.volumeDir
-}
-
-func (bcr *BaggageClaimRunner) Port() int {
-	return bcr.port
 }
 
 func (bcr *BaggageClaimRunner) CurrentHandles() []string {

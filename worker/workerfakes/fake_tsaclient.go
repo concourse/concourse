@@ -3,6 +3,8 @@ package workerfakes
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"sync"
 
 	"github.com/concourse/concourse/v8/tsa"
@@ -33,6 +35,23 @@ type FakeTSAClient struct {
 	}
 	deleteReturnsOnCall map[int]struct {
 		result1 error
+	}
+	GetMTLSCertsStub        func(context.Context) (tls.Certificate, tls.Certificate, *x509.CertPool, error)
+	getMTLSCertsMutex       sync.RWMutex
+	getMTLSCertsArgsForCall []struct {
+		arg1 context.Context
+	}
+	getMTLSCertsReturns struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 *x509.CertPool
+		result4 error
+	}
+	getMTLSCertsReturnsOnCall map[int]struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 *x509.CertPool
+		result4 error
 	}
 	LandStub        func(context.Context) error
 	landMutex       sync.RWMutex
@@ -232,6 +251,76 @@ func (fake *FakeTSAClient) DeleteReturnsOnCall(i int, result1 error) {
 	fake.deleteReturnsOnCall[i] = struct {
 		result1 error
 	}{result1}
+}
+
+func (fake *FakeTSAClient) GetMTLSCerts(arg1 context.Context) (tls.Certificate, tls.Certificate, *x509.CertPool, error) {
+	fake.getMTLSCertsMutex.Lock()
+	ret, specificReturn := fake.getMTLSCertsReturnsOnCall[len(fake.getMTLSCertsArgsForCall)]
+	fake.getMTLSCertsArgsForCall = append(fake.getMTLSCertsArgsForCall, struct {
+		arg1 context.Context
+	}{arg1})
+	stub := fake.GetMTLSCertsStub
+	fakeReturns := fake.getMTLSCertsReturns
+	fake.recordInvocation("GetMTLSCerts", []interface{}{arg1})
+	fake.getMTLSCertsMutex.Unlock()
+	if stub != nil {
+		return stub(arg1)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2, ret.result3, ret.result4
+	}
+	return fakeReturns.result1, fakeReturns.result2, fakeReturns.result3, fakeReturns.result4
+}
+
+func (fake *FakeTSAClient) GetMTLSCertsCallCount() int {
+	fake.getMTLSCertsMutex.RLock()
+	defer fake.getMTLSCertsMutex.RUnlock()
+	return len(fake.getMTLSCertsArgsForCall)
+}
+
+func (fake *FakeTSAClient) GetMTLSCertsCalls(stub func(context.Context) (tls.Certificate, tls.Certificate, *x509.CertPool, error)) {
+	fake.getMTLSCertsMutex.Lock()
+	defer fake.getMTLSCertsMutex.Unlock()
+	fake.GetMTLSCertsStub = stub
+}
+
+func (fake *FakeTSAClient) GetMTLSCertsArgsForCall(i int) context.Context {
+	fake.getMTLSCertsMutex.RLock()
+	defer fake.getMTLSCertsMutex.RUnlock()
+	argsForCall := fake.getMTLSCertsArgsForCall[i]
+	return argsForCall.arg1
+}
+
+func (fake *FakeTSAClient) GetMTLSCertsReturns(result1 tls.Certificate, result2 tls.Certificate, result3 *x509.CertPool, result4 error) {
+	fake.getMTLSCertsMutex.Lock()
+	defer fake.getMTLSCertsMutex.Unlock()
+	fake.GetMTLSCertsStub = nil
+	fake.getMTLSCertsReturns = struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 *x509.CertPool
+		result4 error
+	}{result1, result2, result3, result4}
+}
+
+func (fake *FakeTSAClient) GetMTLSCertsReturnsOnCall(i int, result1 tls.Certificate, result2 tls.Certificate, result3 *x509.CertPool, result4 error) {
+	fake.getMTLSCertsMutex.Lock()
+	defer fake.getMTLSCertsMutex.Unlock()
+	fake.GetMTLSCertsStub = nil
+	if fake.getMTLSCertsReturnsOnCall == nil {
+		fake.getMTLSCertsReturnsOnCall = make(map[int]struct {
+			result1 tls.Certificate
+			result2 tls.Certificate
+			result3 *x509.CertPool
+			result4 error
+		})
+	}
+	fake.getMTLSCertsReturnsOnCall[i] = struct {
+		result1 tls.Certificate
+		result2 tls.Certificate
+		result3 *x509.CertPool
+		result4 error
+	}{result1, result2, result3, result4}
 }
 
 func (fake *FakeTSAClient) Land(arg1 context.Context) error {

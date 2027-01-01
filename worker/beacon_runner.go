@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"crypto/tls"
 	"os"
 	"os/signal"
 	"time"
@@ -18,6 +19,7 @@ func NewBeaconRunner(
 	rebalanceInterval time.Duration,
 	connectionDrainTimeout time.Duration,
 	gardenAddr string,
+	gardenTLS *tls.Config,
 	baggageclaimAddr string,
 ) ifrit.Runner {
 	signals := make(chan os.Signal, 2)
@@ -35,6 +37,7 @@ func NewBeaconRunner(
 
 		LocalGardenNetwork: "tcp",
 		LocalGardenAddr:    gardenAddr,
+		LocalGardenTLS:     gardenTLS,
 
 		LocalBaggageclaimNetwork: "tcp",
 		LocalBaggageclaimAddr:    baggageclaimAddr,

@@ -3,9 +3,11 @@ package main_test
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 	"code.cloudfoundry.org/lager/v3/lagertest"
 	"code.cloudfoundry.org/localip"
 	"github.com/concourse/concourse/v8/atc"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/tsa"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,10 +39,30 @@ func TestIntegration(t *testing.T) {
 }
 
 var tsaPath string
+var certStore *mtls.CertStore
+
+var mtlsClients, mtlsServers []tls.Certificate
+var mtlsRoots *x509.CertPool
+var mtlsResponse []byte
 
 var _ = BeforeSuite(func() {
 	var err error
 	tsaPath, err = gexec.Build("github.com/concourse/concourse/v8/tsa/cmd/tsa", "-ldflags", "-X 'github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient.idleConnTimeoutOverride=5s'")
+	Expect(err).NotTo(HaveOccurred())
+
+	// Start TSA after the key switch, while both CAs are still trusted.
+	var cas []*x509.Certificate
+	mtlsRoots = x509.NewCertPool()
+	now := time.Now()
+	for range 2 {
+		client, server, ca, err := mtls.GenerateServerAndClientCerts(now.Add(-time.Minute), now.Add(time.Hour))
+		Expect(err).NotTo(HaveOccurred())
+		mtlsClients = append(mtlsClients, client)
+		mtlsServers = append(mtlsServers, server)
+		cas = append(cas, ca)
+		mtlsRoots.AddCert(ca)
+	}
+	mtlsResponse, err = mtls.MarshalCertsWithCAs(mtlsClients[1], mtlsServers[1], cas)
 	Expect(err).NotTo(HaveOccurred())
 })
 
@@ -94,19 +117,23 @@ var _ = BeforeEach(func() {
 	fakeBackend = new(gfakes.FakeBackend)
 
 	gardenServer = gserver.New("tcp", gardenAddr, 0, 0, fakeBackend, lagertest.NewTestLogger("garden"))
+	certStore = mtls.NewCertStore()
+	certStore.Set(mtlsClients[0], mtlsServers[0], mtlsRoots)
+	Expect(gardenServer.SetupBomberman()).To(Succeed())
+	listener, err := gardenServer.Listen()
+	Expect(err).NotTo(HaveOccurred())
 	go func() {
 		defer GinkgoRecover()
-		err := gardenServer.ListenAndServe()
-		Expect(err).NotTo(HaveOccurred())
+		Expect(gardenServer.Serve(tls.NewListener(listener, mtls.NewServerTLSConfig(certStore)))).To(Succeed())
 	}()
+	Eventually(gardenClient(gardenAddr).Ping).Should(Succeed())
 
-	apiClient := gclient.New(gconn.New("tcp", gardenAddr))
-	Eventually(apiClient.Ping).Should(Succeed())
-
-	err := gardenServer.SetupBomberman()
-	Expect(err).NotTo(HaveOccurred())
-
-	baggageclaimServer = ghttp.NewServer()
+	// Keep Baggageclaim reachable when a spec changes Garden's trusted CAs.
+	baggageclaimStore := mtls.NewCertStore()
+	baggageclaimStore.Set(certStore.Get())
+	baggageclaimServer = ghttp.NewUnstartedServer()
+	baggageclaimServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(baggageclaimStore)
+	baggageclaimServer.HTTPTestServer.StartTLS()
 
 	atcServer = ghttp.NewServer()
 	authServer = ghttp.NewServer()
@@ -176,7 +203,8 @@ var _ = BeforeEach(func() {
 		HostKeys: []ssh.PublicKey{hostPubKey},
 
 		Worker: atc.Worker{
-			Name: "some-worker",
+			GardenMTLSSupported: true,
+			Name:                "some-worker",
 
 			Platform: "linux",
 			Tags:     []string{"some", "tags"},
@@ -188,7 +216,14 @@ var _ = BeforeEach(func() {
 		},
 	}
 
+	atcServer.AppendHandlers(ghttp.CombineHandlers(
+		ghttp.VerifyRequest("GET", "/api/v1/mtls"),
+		ghttp.VerifyHeaderKV("Authorization", "Bearer access-token"),
+		ghttp.RespondWith(200, mtlsResponse),
+	))
 	tsaProcess = ginkgomon.Invoke(tsaRunner)
+	// Keep the startup fetch out of each command's request history.
+	atcServer.Reset()
 })
 
 var _ = AfterEach(func() {
@@ -198,6 +233,13 @@ var _ = AfterEach(func() {
 	baggageclaimServer.Close()
 	ginkgomon.Interrupt(tsaProcess)
 })
+
+func gardenClient(addr string) gclient.Client {
+	dialer := mtls.NewClientDialer(certStore, &net.Dialer{Timeout: gardenRequestTimeout})
+	return gclient.New(gconn.NewWithDialerAndLogger(func(_, _ string) (net.Conn, error) {
+		return dialer.Dial("tcp", addr)
+	}, lagertest.NewTestLogger("garden-client")))
+}
 
 func generateSSHKeypair() (string, string, *rsa.PrivateKey, ssh.PublicKey) {
 	path, err := os.MkdirTemp("", "tsa-key")

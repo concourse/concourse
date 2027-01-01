@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"crypto/tls"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ type Beacon struct {
 
 	LocalGardenNetwork string
 	LocalGardenAddr    string
+	LocalGardenTLS     *tls.Config
 
 	LocalBaggageclaimNetwork string
 	LocalBaggageclaimAddr    string
@@ -189,6 +191,7 @@ func (beacon *Beacon) registerWorker(
 		errs <- beacon.Client.Register(ctx, tsa.RegisterOptions{
 			LocalGardenNetwork: beacon.LocalGardenNetwork,
 			LocalGardenAddr:    beacon.LocalGardenAddr,
+			LocalGardenTLS:     beacon.LocalGardenTLS,
 
 			LocalBaggageclaimNetwork: beacon.LocalBaggageclaimNetwork,
 			LocalBaggageclaimAddr:    beacon.LocalBaggageclaimAddr,

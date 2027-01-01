@@ -45,6 +45,7 @@ import (
 	"github.com/concourse/concourse/v8/atc/gc"
 	"github.com/concourse/concourse/v8/atc/lidar"
 	"github.com/concourse/concourse/v8/atc/metric"
+	"github.com/concourse/concourse/v8/atc/mtlsrunner"
 	"github.com/concourse/concourse/v8/atc/pauser"
 	"github.com/concourse/concourse/v8/atc/policy"
 	"github.com/concourse/concourse/v8/atc/scheduler"
@@ -55,6 +56,7 @@ import (
 	"github.com/concourse/concourse/v8/atc/worker"
 	"github.com/concourse/concourse/v8/atc/wrappa"
 	"github.com/concourse/concourse/v8/flag"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/skymarshal/dexserver"
 	"github.com/concourse/concourse/v8/skymarshal/legacyserver"
 	"github.com/concourse/concourse/v8/skymarshal/skycmd"
@@ -817,13 +819,24 @@ func (cmd *RunCommand) constructMembers(
 		logger,
 	)
 
+	certStore := mtls.NewCertStore()
+	mtlsRunner := mtlsrunner.NewRunner(
+		logger.Session("mtls-lifecycler"),
+		clock.NewClock(),
+		db.NewCertStore(backendConn, lockFactory, logger.Session("db-cert-store")),
+		certStore,
+	)
+	if err := mtlsRunner.Refresh(); err != nil {
+		return nil, err
+	}
+
 	checkBuildsChan := make(chan db.Build, 2000)
-	apiMembers, err := cmd.constructAPIMembers(logger, reconfigurableSink, apiConn, workerConn, storage, lockFactory, secretManager, policyChecker, workerCache, checkBuildsChan, aud)
+	apiMembers, err := cmd.constructAPIMembers(logger, reconfigurableSink, apiConn, workerConn, storage, lockFactory, secretManager, policyChecker, workerCache, checkBuildsChan, aud, certStore)
 	if err != nil {
 		return nil, err
 	}
 
-	backendComponents, err := cmd.backendComponents(logger, backendConn, lockFactory, secretManager, policyChecker, workerCache, checkBuildsChan, aud)
+	backendComponents, err := cmd.backendComponents(logger, backendConn, lockFactory, secretManager, policyChecker, workerCache, checkBuildsChan, aud, certStore)
 	if err != nil {
 		return nil, err
 	}
@@ -843,7 +856,10 @@ func (cmd *RunCommand) constructMembers(
 		db.RealGoroutineCounter{})
 	bus := backendConn.Bus()
 
-	members := apiMembers
+	members := append(apiMembers, grouper.Member{
+		Name:   "mtls-runner",
+		Runner: mtlsRunner,
+	})
 	components := append(backendComponents, gcComponents...)
 	for _, c := range components {
 		dbComponent, err := componentFactory.CreateOrUpdate(c.Component)
@@ -894,6 +910,7 @@ func (cmd *RunCommand) constructAPIMembers(
 	workerCache *db.WorkerCache,
 	checkBuildsChan chan db.Build,
 	aud auditor.Auditor,
+	certStore *mtls.CertStore,
 ) ([]grouper.Member, error) {
 
 	httpClient, err := cmd.skyHttpClient()
@@ -918,7 +935,7 @@ func (cmd *RunCommand) constructAPIMembers(
 
 	dbResourceConfigFactory := db.NewResourceConfigFactory(dbConn, lockFactory)
 
-	pool, err := cmd.constructPool(dbConn, lockFactory, workerCache)
+	pool, err := cmd.constructPool(dbConn, lockFactory, workerCache, certStore)
 	if err != nil {
 		return nil, err
 	}
@@ -940,6 +957,7 @@ func (cmd *RunCommand) constructAPIMembers(
 	dbClock := db.NewClock()
 	dbWall := db.NewWall(dbConn, &dbClock)
 	dbComponentFactory := db.NewComponentFactory(dbConn, cmd.NumGoroutineThreshold, rander{}, clock.NewClock(), db.RealGoroutineCounter{})
+	dbCertStore := db.NewCertStore(dbConn, lockFactory, logger.Session("cert-store"))
 
 	MiB := 1024 * 1024
 	claimsCacher := accessor.NewClaimsCacher(dbAccessTokenFactory, 1*MiB)
@@ -994,6 +1012,7 @@ func (cmd *RunCommand) constructAPIMembers(
 		policyChecker,
 		dbSigningKeyFactory,
 		aud,
+		dbCertStore,
 	)
 	if err != nil {
 		return nil, err
@@ -1129,6 +1148,7 @@ func (cmd *RunCommand) backendComponents(
 	workerCache *db.WorkerCache,
 	checkBuildsChan chan db.Build,
 	aud auditor.Auditor,
+	certStore *mtls.CertStore,
 ) ([]RunnableComponent, error) {
 
 	if cmd.Syslog.Address != "" && cmd.Syslog.Transport == "" {
@@ -1158,7 +1178,7 @@ func (cmd *RunCommand) backendComponents(
 
 	alg := algorithm.New(db.NewVersionsDB(dbConn, algorithmLimitRows, schedulerCache))
 
-	pool, err := cmd.constructPool(dbConn, lockFactory, workerCache)
+	pool, err := cmd.constructPool(dbConn, lockFactory, workerCache, certStore)
 	if err != nil {
 		return nil, err
 	}
@@ -1345,7 +1365,7 @@ func (cmd *RunCommand) streamer(cacheFactory db.ResourceCacheFactory) worker.Str
 	)
 }
 
-func (cmd *RunCommand) constructPool(dbConn db.DbConn, lockFactory lock.LockFactory, workerCache *db.WorkerCache) (worker.Pool, error) {
+func (cmd *RunCommand) constructPool(dbConn db.DbConn, lockFactory lock.LockFactory, workerCache *db.WorkerCache, certStore *mtls.CertStore) (worker.Pool, error) {
 	dbResourceCacheFactory := db.NewResourceCacheFactory(dbConn, lockFactory)
 	dbWorkerBaseResourceTypeFactory := db.NewWorkerBaseResourceTypeFactory(dbConn)
 	dbTaskCacheFactory := db.NewTaskCacheFactory(dbConn)
@@ -1373,6 +1393,7 @@ func (cmd *RunCommand) constructPool(dbConn db.DbConn, lockFactory lock.LockFact
 	return worker.NewPool(
 		worker.DefaultFactory{
 			DB:                                db,
+			CertStore:                         certStore,
 			GardenRequestTimeout:              cmd.GardenRequestTimeout,
 			BaggageclaimResponseHeaderTimeout: cmd.BaggageclaimResponseHeaderTimeout,
 			HTTPRetryTimeout:                  5 * time.Minute,
@@ -2111,6 +2132,7 @@ func (cmd *RunCommand) constructAPIHandler(
 	policyChecker policy.Checker,
 	dbSigningKeyFactory db.SigningKeyFactory,
 	aud auditor.Auditor,
+	dbCertStore db.CertStore,
 ) (http.Handler, error) {
 
 	checkPipelineAccessHandlerFactory := auth.NewCheckPipelineAccessHandlerFactory(teamFactory)
@@ -2199,6 +2221,7 @@ func (cmd *RunCommand) constructAPIHandler(
 		dbWall,
 		clock.NewClock(),
 		dbSigningKeyFactory,
+		dbCertStore,
 	)
 }
 

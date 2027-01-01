@@ -42,12 +42,13 @@ var _ = Describe("workers", func() {
 					ghttp.VerifyRequest("GET", "/api/v1/workers"),
 					ghttp.RespondWithJSONEncoded(200, []atc.Worker{
 						{
-							Name:             "worker-2",
-							GardenAddr:       "1.2.3.4:7777",
-							ActiveContainers: 0,
-							ActiveTasks:      1,
-							Platform:         "platform2",
-							Tags:             []string{"tag2", "tag3"},
+							Name:                "worker-2",
+							GardenAddr:          "1.2.3.4:7777",
+							GardenMTLSSupported: true,
+							ActiveContainers:    0,
+							ActiveTasks:         1,
+							Platform:            "platform2",
+							Tags:                []string{"tag2", "tag3"},
 							ResourceTypes: []atc.WorkerResourceType{
 								{Type: "resource-1", Image: "/images/resource-1"},
 							},
@@ -196,6 +197,7 @@ var _ = Describe("workers", func() {
 				Expect(sess.Out.Contents()).To(MatchJSON(`[
               {
                 "addr": "1.2.3.4:7777",
+                "garden_mtls_supported": true,
                 "baggageclaim_url": "",
                 "active_containers": 0,
 				"active_volumes": 0,
@@ -224,6 +226,7 @@ var _ = Describe("workers", func() {
               },
               {
                 "addr": "5.5.5.5:7777",
+                "garden_mtls_supported": false,
                 "baggageclaim_url": "",
                 "active_containers": 0,
 				"active_volumes": 0,
@@ -243,6 +246,7 @@ var _ = Describe("workers", func() {
               },
               {
                 "addr": "7.7.7.7:7777",
+                "garden_mtls_supported": false,
                 "baggageclaim_url": "",
                 "active_containers": 0,
 				"active_volumes": 0,
@@ -262,6 +266,7 @@ var _ = Describe("workers", func() {
               },
               {
                 "addr": "2.2.3.4:7777",
+                "garden_mtls_supported": false,
                 "baggageclaim_url": "http://2.2.3.4:7788",
                 "active_containers": 1,
 				"active_volumes": 0,
@@ -297,6 +302,7 @@ var _ = Describe("workers", func() {
               },
               {
                 "addr": "3.2.3.4:7777",
+                "garden_mtls_supported": false,
                 "baggageclaim_url": "",
                 "active_containers": 10,
 				"active_volumes": 0,
@@ -314,6 +320,7 @@ var _ = Describe("workers", func() {
               },
               {
                 "addr": "",
+                "garden_mtls_supported": false,
                 "baggageclaim_url": "",
                 "active_containers": 7,
 				"active_volumes": 0,
@@ -333,6 +340,7 @@ var _ = Describe("workers", func() {
               },
               {
                 "addr": "3.2.3.4:7777",
+                "garden_mtls_supported": false,
                 "baggageclaim_url": "",
                 "active_containers": 5,
 				"active_volumes": 0,

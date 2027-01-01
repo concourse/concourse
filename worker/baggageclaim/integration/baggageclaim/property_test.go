@@ -7,21 +7,13 @@ import (
 )
 
 var _ = Describe("Properties", func() {
-	var (
-		runner *BaggageClaimRunner
-		client baggageclaim.Client
-	)
+	var client baggageclaim.Client
 
 	BeforeEach(func() {
-		runner = NewRunner(baggageClaimPath, "naive")
+		runner := NewRunner("naive")
 		runner.Start()
 
 		client = runner.Client()
-	})
-
-	AfterEach(func() {
-		runner.Stop()
-		runner.Cleanup()
 	})
 
 	It("can manage properties", func() {

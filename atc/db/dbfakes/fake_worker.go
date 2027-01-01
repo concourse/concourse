@@ -143,6 +143,16 @@ type FakeWorker struct {
 	gardenAddrReturnsOnCall map[int]struct {
 		result1 *string
 	}
+	GardenMTLSSupportedStub        func() bool
+	gardenMTLSSupportedMutex       sync.RWMutex
+	gardenMTLSSupportedArgsForCall []struct {
+	}
+	gardenMTLSSupportedReturns struct {
+		result1 bool
+	}
+	gardenMTLSSupportedReturnsOnCall map[int]struct {
+		result1 bool
+	}
 	HTTPProxyURLStub        func() string
 	hTTPProxyURLMutex       sync.RWMutex
 	hTTPProxyURLArgsForCall []struct {
@@ -1021,6 +1031,59 @@ func (fake *FakeWorker) GardenAddrReturnsOnCall(i int, result1 *string) {
 	}
 	fake.gardenAddrReturnsOnCall[i] = struct {
 		result1 *string
+	}{result1}
+}
+
+func (fake *FakeWorker) GardenMTLSSupported() bool {
+	fake.gardenMTLSSupportedMutex.Lock()
+	ret, specificReturn := fake.gardenMTLSSupportedReturnsOnCall[len(fake.gardenMTLSSupportedArgsForCall)]
+	fake.gardenMTLSSupportedArgsForCall = append(fake.gardenMTLSSupportedArgsForCall, struct {
+	}{})
+	stub := fake.GardenMTLSSupportedStub
+	fakeReturns := fake.gardenMTLSSupportedReturns
+	fake.recordInvocation("GardenMTLSSupported", []interface{}{})
+	fake.gardenMTLSSupportedMutex.Unlock()
+	if stub != nil {
+		return stub()
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *FakeWorker) GardenMTLSSupportedCallCount() int {
+	fake.gardenMTLSSupportedMutex.RLock()
+	defer fake.gardenMTLSSupportedMutex.RUnlock()
+	return len(fake.gardenMTLSSupportedArgsForCall)
+}
+
+func (fake *FakeWorker) GardenMTLSSupportedCalls(stub func() bool) {
+	fake.gardenMTLSSupportedMutex.Lock()
+	defer fake.gardenMTLSSupportedMutex.Unlock()
+	fake.GardenMTLSSupportedStub = stub
+}
+
+func (fake *FakeWorker) GardenMTLSSupportedReturns(result1 bool) {
+	fake.gardenMTLSSupportedMutex.Lock()
+	defer fake.gardenMTLSSupportedMutex.Unlock()
+	fake.GardenMTLSSupportedStub = nil
+	fake.gardenMTLSSupportedReturns = struct {
+		result1 bool
+	}{result1}
+}
+
+func (fake *FakeWorker) GardenMTLSSupportedReturnsOnCall(i int, result1 bool) {
+	fake.gardenMTLSSupportedMutex.Lock()
+	defer fake.gardenMTLSSupportedMutex.Unlock()
+	fake.GardenMTLSSupportedStub = nil
+	if fake.gardenMTLSSupportedReturnsOnCall == nil {
+		fake.gardenMTLSSupportedReturnsOnCall = make(map[int]struct {
+			result1 bool
+		})
+	}
+	fake.gardenMTLSSupportedReturnsOnCall[i] = struct {
+		result1 bool
 	}{result1}
 }
 

@@ -7,13 +7,16 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"code.cloudfoundry.org/lager/v3"
+	"github.com/concourse/concourse/v8"
 	"github.com/concourse/concourse/v8/atc"
 	concourseCmd "github.com/concourse/concourse/v8/cmd"
 	"github.com/concourse/concourse/v8/flag"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/concourse/v8/worker/network"
 	bespec "github.com/concourse/concourse/v8/worker/runtime/spec"
 	"github.com/jessevdk/go-flags"
@@ -81,54 +84,37 @@ func (cmd WorkerCommand) LessenRequirements(prefix string, command *flags.Comman
 // The runtime is represented as a Ifrit runner that must include a Garden Server process. The Garden server exposes API
 // endpoints that allow the ATC to make container related requests to the worker.
 // The runner may also include additional processes such as the runtime's daemon or a DNS proxy server.
-func (cmd *WorkerCommand) gardenServerRunner(logger lager.Logger) (atc.Worker, ifrit.Runner, error) {
+func (cmd *WorkerCommand) gardenServerRunner(logger lager.Logger, certStore *mtls.CertStore) (ifrit.Runner, error) {
 	err := cmd.checkRoot()
 	if err != nil {
-		return atc.Worker{}, nil, err
+		return nil, err
 	}
 
 	err = cmd.verifyRuntimeFlags()
 	if err != nil {
-		return atc.Worker{}, nil, err
-	}
-
-	worker := cmd.Worker.Worker()
-	worker.Platform = "linux"
-
-	if cmd.Certs.Dir != "" {
-		worker.CertsPath = &cmd.Certs.Dir
-	}
-
-	worker.ResourceTypes, err = cmd.loadResources(logger.Session("load-resources"))
-	if err != nil {
-		return atc.Worker{}, nil, err
-	}
-
-	worker.Name, err = cmd.workerName()
-	if err != nil {
-		return atc.Worker{}, nil, err
+		return nil, err
 	}
 
 	trySetConcourseDirInPATH()
 
 	var runner ifrit.Runner
 
-	switch {
-	case cmd.Runtime == houdiniRuntime:
-		runner, err = cmd.houdiniRunner(logger)
-	case cmd.Runtime == containerdRuntime:
-		runner, err = cmd.containerdRunner(logger)
-	case cmd.Runtime == guardianRuntime:
+	switch cmd.Runtime {
+	case houdiniRuntime:
+		runner, err = cmd.houdiniRunner(logger, certStore)
+	case containerdRuntime:
+		runner, err = cmd.containerdRunner(logger, certStore)
+	case guardianRuntime:
 		runner, err = cmd.guardianRunner(logger)
 	default:
 		err = fmt.Errorf("unsupported Runtime :%s", cmd.Runtime)
 	}
 
 	if err != nil {
-		return atc.Worker{}, nil, err
+		return nil, err
 	}
 
-	return worker, runner, nil
+	return runner, nil
 }
 
 func trySetConcourseDirInPATH() {
@@ -240,16 +226,16 @@ const containerdEnvPrefix = "CONCOURSE_CONTAINERD_"
 
 // Checks if runtime specific flags provided match the selected runtime type
 func (cmd *WorkerCommand) verifyRuntimeFlags() error {
-	switch {
-	case cmd.Runtime == houdiniRuntime:
+	switch cmd.Runtime {
+	case houdiniRuntime:
 		if cmd.hasFlags(guardianEnvPrefix) || cmd.hasFlags(containerdEnvPrefix) {
 			return fmt.Errorf("cannot use %s or %s environment variables with Houdini", guardianEnvPrefix, containerdEnvPrefix)
 		}
-	case cmd.Runtime == containerdRuntime:
+	case containerdRuntime:
 		if cmd.hasFlags(guardianEnvPrefix) {
 			return fmt.Errorf("cannot use %s environment variables with Containerd", guardianEnvPrefix)
 		}
-	case cmd.Runtime == guardianRuntime:
+	case guardianRuntime:
 		if cmd.hasFlags(containerdEnvPrefix) {
 			return fmt.Errorf("cannot use %s environment variables with Guardian", containerdEnvPrefix)
 		}
@@ -260,7 +246,7 @@ func (cmd *WorkerCommand) verifyRuntimeFlags() error {
 	return nil
 }
 
-func (cmd *WorkerCommand) baggageclaimRunner(logger lager.Logger) (ifrit.Runner, error) {
+func (cmd *WorkerCommand) baggageclaimRunner(logger lager.Logger, certStore *mtls.CertStore) (ifrit.Runner, error) {
 	volumesDir := filepath.Join(cmd.WorkDir.Path(), "volumes")
 
 	err := os.MkdirAll(volumesDir, 0755)
@@ -274,5 +260,32 @@ func (cmd *WorkerCommand) baggageclaimRunner(logger lager.Logger) (ifrit.Runner,
 
 	cmd.Baggageclaim.PrivilegedMode = cmd.Containerd.PrivilegedMode
 
-	return cmd.Baggageclaim.Runner(logger, nil)
+	cmd.Baggageclaim.CertStore = certStore
+
+	return cmd.Baggageclaim.Runner(logger)
 }
+
+func (cmd *WorkerCommand) worker(logger lager.Logger) (atc.Worker, error) {
+	worker := cmd.Worker.Worker()
+	worker.Platform = runtime.GOOS
+	worker.Version = concourse.WorkerVersion
+	var err error
+
+	worker.Name, err = cmd.workerName()
+	if err != nil {
+		return atc.Worker{}, err
+	}
+
+	if cmd.Certs.Dir != "" {
+		worker.CertsPath = &cmd.Certs.Dir
+	}
+
+	worker.ResourceTypes, err = cmd.loadResources(logger.Session("load-resources"))
+	if err != nil {
+		return atc.Worker{}, err
+	}
+
+	return worker, nil
+}
+
+func (cmd *WorkerCommand) usesGuardian() bool { return cmd.Runtime == guardianRuntime }

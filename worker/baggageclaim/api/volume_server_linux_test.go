@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/concourse/concourse/v8/worker/baggageclaim"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/api"
+	"github.com/concourse/concourse/v8/worker/baggageclaim/internal/mtlstest"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/uidgid"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume"
 	"github.com/concourse/concourse/v8/worker/baggageclaim/volume/driver"
@@ -30,7 +30,8 @@ import (
 
 var _ = Describe("Volume Server", func() {
 	var (
-		handler http.Handler
+		workers *mtlstest.Workers
+		client  *apiClient
 
 		volumeDir string
 		tempDir   string
@@ -66,23 +67,26 @@ var _ = Describe("Volume Server", func() {
 			Logger:     logger.Session("uid-namespacer"),
 		}
 
+		workers = mtlstest.New()
 		repo := volume.NewRepository(
 			fs,
 			volume.NewLockManager(),
 			privilegedNamespacer,
 			unprivilegedNamespacer,
 			false,
+			workers.Transport,
 		)
 
 		strategizer := volume.NewStrategizer()
 
 		re := regexp.MustCompile("eth0")
-		handler, err = api.NewHandler(logger, strategizer, repo, re, 4, 7766)
+		handler, err := api.NewHandler(logger, strategizer, repo, re, 4, 7766)
 		Expect(err).NotTo(HaveOccurred())
+		client = startAPI(workers, handler)
 	})
 
 	AfterEach(func() {
-		err := os.RemoveAll(tempDir + "/*")
+		err := os.RemoveAll(tempDir)
 		Expect(err).NotTo(HaveOccurred())
 	})
 
@@ -95,9 +99,8 @@ var _ = Describe("Volume Server", func() {
 			Privileged: true,
 		})).To(Succeed())
 
-		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/volumes", body))
-		Expect(recorder.Code).To(Equal(http.StatusCreated))
+		resp := client.request(http.MethodPost, "/volumes", body)
+		Expect(resp.StatusCode).To(Equal(http.StatusCreated))
 
 		dataPath := filepath.Join(volumeDir, "live", handle, "volume")
 		Expect(os.WriteFile(filepath.Join(dataPath, "target.txt"), []byte("file content"), 0644)).To(Succeed())
@@ -105,10 +108,9 @@ var _ = Describe("Volume Server", func() {
 		Expect(os.Symlink("../target.txt", filepath.Join(dataPath, "ci", "link.txt"))).To(Succeed())
 
 		var archive io.Reader
-		recorder = httptest.NewRecorder()
 		if p2p {
 			received := make(chan []byte, 1)
-			receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			receiver := workers.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				data, err := io.ReadAll(r.Body)
 				if err != nil {
 					w.WriteHeader(http.StatusBadRequest)
@@ -117,20 +119,19 @@ var _ = Describe("Volume Server", func() {
 				received <- data
 				w.WriteHeader(http.StatusNoContent)
 			}))
-			DeferCleanup(receiver.Close)
-			request := httptest.NewRequest(http.MethodPut, "/volumes/"+handle+"/stream-p2p-out?path=ci/link.txt&encoding=gzip&streamInURL="+receiver.URL+"/volumes/destination/stream-in", nil)
-			handler.ServeHTTP(recorder, request)
-			Expect(recorder.Code).To(Equal(http.StatusOK))
-			Expect(recorder.Body.String()).To(Equal("ok"))
+			resp = client.streamP2pOut(handle, "ci/link.txt", receiver.URL+"/volumes/destination/stream-in", "gzip")
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			Expect(resp.Body.String()).To(Equal("ok"))
 			var data []byte
 			Expect(received).To(Receive(&data))
 			archive = bytes.NewReader(data)
 		} else {
-			request := httptest.NewRequest(http.MethodPut, "/volumes/"+handle+"/stream-out?path=ci/link.txt", nil)
+			request, err := http.NewRequest(http.MethodPut, "/volumes/"+handle+"/stream-out?path=ci/link.txt", nil)
+			Expect(err).NotTo(HaveOccurred())
 			request.Header.Set("Accept-Encoding", string(baggageclaim.GzipEncoding))
-			handler.ServeHTTP(recorder, request)
-			Expect(recorder.Code).To(Equal(http.StatusOK))
-			archive = recorder.Body
+			resp = client.do(request)
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			archive = resp.Body
 		}
 
 		gzipReader, err := gzip.NewReader(archive)
@@ -166,14 +167,10 @@ var _ = Describe("Volume Server", func() {
 			})
 			Expect(err).NotTo(HaveOccurred())
 
-			request, err := http.NewRequest("POST", "/volumes", body)
-			Expect(err).NotTo(HaveOccurred())
+			resp := client.request("POST", "/volumes", body)
+			Expect(resp.StatusCode).To(Equal(201))
 
-			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, request)
-			Expect(recorder.Code).To(Equal(201))
-
-			err = json.NewDecoder(recorder.Body).Decode(&myVolume)
+			err = json.NewDecoder(resp.Body).Decode(&myVolume)
 			Expect(err).NotTo(HaveOccurred())
 		})
 
@@ -205,9 +202,8 @@ var _ = Describe("Volume Server", func() {
 					request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-in?path=%s", myVolume.Handle, "dest-path"), tgzBuffer)
 					Expect(err).NotTo(HaveOccurred())
 					request.Header.Set("Content-Encoding", "gzip")
-					recorder := httptest.NewRecorder()
-					handler.ServeHTTP(recorder, request)
-					Expect(recorder.Code).To(Equal(204))
+					resp := client.do(request)
+					Expect(resp.StatusCode).To(Equal(204))
 
 					tarInfoPath := filepath.Join(volumeDir, "live", myVolume.Handle, "volume", "dest-path", "some-file")
 					Expect(tarInfoPath).To(BeAnExistingFile())
@@ -233,9 +229,8 @@ var _ = Describe("Volume Server", func() {
 					request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-in?path=%s", myVolume.Handle, "dest-path"), tgzBuffer)
 					Expect(err).NotTo(HaveOccurred())
 					request.Header.Set("Content-Encoding", "gzip")
-					recorder := httptest.NewRecorder()
-					handler.ServeHTTP(recorder, request)
-					Expect(recorder.Code).To(Equal(204))
+					resp := client.do(request)
+					Expect(resp.StatusCode).To(Equal(204))
 
 					tarInfoPath := filepath.Join(volumeDir, "live", myVolume.Handle, "volume", "dest-path", "some-file")
 					Expect(tarInfoPath).To(BeAnExistingFile())
@@ -280,9 +275,8 @@ var _ = Describe("Volume Server", func() {
 				request, err := http.NewRequest("PUT", fmt.Sprintf("/volumes/%s/stream-in?path=%s", myVolume.Handle, "dest-path"), tgzBuffer)
 				Expect(err).NotTo(HaveOccurred())
 				request.Header.Set("Content-Encoding", "gzip")
-				recorder := httptest.NewRecorder()
-				handler.ServeHTTP(recorder, request)
-				Expect(recorder.Code).To(Equal(204))
+				resp := client.do(request)
+				Expect(resp.StatusCode).To(Equal(204))
 
 				tarInfoPath := filepath.Join(volumeDir, "live", myVolume.Handle, "volume", "dest-path", "some-file")
 				Expect(tarInfoPath).To(BeAnExistingFile())

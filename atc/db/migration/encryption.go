@@ -2,10 +2,14 @@ package migration
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"code.cloudfoundry.org/lager/v3"
+	sq "github.com/Masterminds/squirrel"
 	"github.com/concourse/concourse/v8/atc/db/encryption"
+	"github.com/jackc/pgx/v5"
 )
 
 var encryptedColumns = []encryptedColumn{
@@ -23,6 +27,127 @@ type encryptedColumn struct {
 	Table      string
 	Column     string
 	PrimaryKey string
+}
+
+// Columns in these tables contain a JSON object of type
+// encryption.EmbeddedColumn. The Data and Nonce are both stored in the JSON
+// object.
+var encryptedEmbeddedColumns = []encryptedEmbeddedColumn{
+	{"mtls_certs", []string{"client_key", "server_key", "ca_cert", "cert_chain"}, "id"},
+}
+
+type encryptedEmbeddedColumn struct {
+	Table      string
+	Columns    []string
+	PrimaryKey string
+}
+
+func (m migrator) migrateEmbeddedColumns(newKey, oldKey *encryption.Key) error {
+	for _, ec := range encryptedEmbeddedColumns {
+		if err := m.migrateEmbeddedTable(ec, newKey, oldKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m migrator) migrateEmbeddedTable(ec encryptedEmbeddedColumn, newKey, oldKey *encryption.Key) error {
+	table := pgx.Identifier{ec.Table}.Sanitize()
+	exists, err := checkTableExist(m.db, table)
+	if err != nil {
+		return err
+	}
+
+	if !exists {
+		return nil
+	}
+
+	pk := pgx.Identifier{ec.PrimaryKey}.Sanitize()
+	columns := make([]string, len(ec.Columns))
+	var primaryKey any
+	fields := make([][]byte, len(ec.Columns))
+	dest := []any{&primaryKey}
+	for i, column := range ec.Columns {
+		columns[i] = pgx.Identifier{column}.Sanitize()
+		dest = append(dest, &fields[i])
+	}
+
+	psql := sq.StatementBuilder.PlaceholderFormat(sq.Dollar).RunWith(m.db)
+	rows, err := psql.Select(pk).Columns(columns...).From(table).Query()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	// Finish reading before issuing updates so a single connection suffices.
+	var updates []sq.UpdateBuilder
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return err
+		}
+
+		update := psql.Update(table)
+		changed := false
+		for i, raw := range fields {
+			updated, err := migrateEmbeddedColumn(raw, newKey, oldKey)
+			if err != nil {
+				return fmt.Errorf("migrate %s.%s for %s %v: %w", ec.Table, ec.Columns[i], ec.PrimaryKey, primaryKey, err)
+			}
+			if updated != nil {
+				update = update.Set(columns[i], updated)
+				changed = true
+			}
+		}
+		if changed {
+			updates = append(updates, update.Where(sq.Eq{pk: primaryKey}))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, update := range updates {
+		if _, err := update.Exec(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Each column has its own nonce. A nil result leaves the stored value untouched.
+func migrateEmbeddedColumn(raw []byte, newKey, oldKey *encryption.Key) ([]byte, error) {
+	if raw == nil {
+		return nil, nil
+	}
+
+	var field encryption.EmbeddedColumn
+	if err := json.Unmarshal(raw, &field); err != nil {
+		return nil, err
+	}
+	if field.Nonce == nil {
+		if newKey == nil {
+			return nil, nil
+		}
+		return encryption.EncryptEmbeddedColumn(newKey, field.Data)
+	}
+	if oldKey == nil {
+		return nil, nil
+	}
+
+	plaintext, err := field.Decrypt(oldKey)
+	if err != nil {
+		if newKey == nil {
+			return nil, err
+		}
+		if _, err := field.Decrypt(newKey); err != nil {
+			return nil, ErrEncryptedWithUnknownKey
+		}
+		return nil, nil
+	}
+	if newKey == nil {
+		return encryption.EncryptEmbeddedColumn(encryption.NewNoEncryption(), plaintext)
+	}
+	return encryption.EncryptEmbeddedColumn(newKey, plaintext)
 }
 
 func (m migrator) encryptPlaintext(key *encryption.Key) error {
@@ -88,6 +213,11 @@ func (m migrator) encryptPlaintext(key *encryption.Key) error {
 				"rows": encryptedRows,
 			})
 		}
+
+		err = rows.Err()
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -150,6 +280,11 @@ func (m migrator) decryptToPlaintext(oldKey *encryption.Key) error {
 			tLog.Info("decrypted-existing-encrypted-data", lager.Data{
 				"rows": decryptedRows,
 			})
+		}
+
+		err = rows.Err()
+		if err != nil {
+			return err
 		}
 	}
 
@@ -227,6 +362,11 @@ func (m migrator) encryptWithNewKey(newKey *encryption.Key, oldKey *encryption.K
 			tLog.Info("re-encrypted-existing-encrypted-data", lager.Data{
 				"rows": encryptedRows,
 			})
+		}
+
+		err = rows.Err()
+		if err != nil {
+			return err
 		}
 	}
 

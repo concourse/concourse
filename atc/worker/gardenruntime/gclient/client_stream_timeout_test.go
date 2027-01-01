@@ -7,8 +7,10 @@ import (
 
 	"code.cloudfoundry.org/garden"
 	"code.cloudfoundry.org/lager/v3"
+	"github.com/concourse/concourse/v8/atc/db/dbfakes"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/gclient"
 	"github.com/concourse/concourse/v8/atc/worker/gardenruntime/transport/transportfakes"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/concourse/retryhttp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,12 +20,16 @@ import (
 var _ = Describe("stream http client", func() {
 	var (
 		gServer    *ghttp.Server
+		store      *mtls.CertStore
 		ctx        context.Context
 		cancelFunc context.CancelFunc
 	)
 
 	BeforeEach(func() {
-		gServer = ghttp.NewServer()
+		store = newCertStore()
+		gServer = ghttp.NewUnstartedServer()
+		gServer.HTTPTestServer.TLS = mtls.NewServerTLSConfig(store)
+		gServer.HTTPTestServer.StartTLS()
 		ctx, cancelFunc = context.WithCancel(context.Background())
 	})
 
@@ -43,16 +49,19 @@ var _ = Describe("stream http client", func() {
 		It("fails once context expires", func() {
 			fakeTransport := new(transportfakes.FakeTransportDB)
 			fakeLogger := lager.NewLogger("test")
-			hostname := new(string)
-			*hostname = gServer.Addr()
+			hostname := gServer.Addr()
+			worker := new(dbfakes.FakeWorker)
+			worker.NameReturns("wont-talk-to-you")
+			worker.GardenAddrReturns(&hostname)
+			worker.GardenMTLSSupportedReturns(true)
 
 			clientFactory := gclient.NewGardenClientFactory(
 				fakeTransport,
 				fakeLogger,
-				"wont-talk-to-you",
-				hostname,
+				worker,
 				retryhttp.NewExponentialBackOffFactory(1*time.Second),
 				1*time.Second,
+				store,
 			)
 
 			client := clientFactory.NewClient()

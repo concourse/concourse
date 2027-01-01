@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"code.cloudfoundry.org/lager/v3/lagertest"
+	"github.com/concourse/concourse/v8/mtls"
 	"github.com/onsi/gomega/ghttp"
 
 	. "github.com/concourse/concourse/v8/worker"
@@ -37,6 +38,7 @@ func parseHealthResponse(resp *http.Response) healthResponseBody {
 var _ = Describe("CheckHealth", func() {
 	var (
 		healthchecker *httptest.Server
+		gardenStore   *mtls.CertStore
 		garden        *ghttp.Server
 		baggageclaim  *ghttp.Server
 
@@ -44,11 +46,19 @@ var _ = Describe("CheckHealth", func() {
 	)
 
 	BeforeEach(func() {
-		garden = ghttp.NewServer()
-		baggageclaim = ghttp.NewServer()
+		certStore := newCertStore()
+		gardenStore = mtls.NewCertStore()
+		gardenStore.Set(certStore.Get())
+		garden = newMTLSServer(gardenStore)
+		baggageclaim = newMTLSServer(certStore)
 
 		hc := NewHealthChecker(testLogger,
-			"http://"+baggageclaim.Addr(), "http://"+garden.Addr(), 100*time.Millisecond)
+			baggageclaim.URL(),
+			garden.URL(),
+			true,
+			100*time.Millisecond,
+			certStore,
+		)
 
 		healthchecker = httptest.NewServer(
 			http.HandlerFunc(hc.CheckHealth))
@@ -93,6 +103,21 @@ var _ = Describe("CheckHealth", func() {
 
 		It("makes an underlying request to garden", func() {
 			Expect(garden.ReceivedRequests()).To(HaveLen(1))
+		})
+
+		Context("when Garden rotates to an untrusted CA", func() {
+			BeforeEach(func() {
+				gardenStore.Set(newCertStore().Get())
+			})
+
+			It("reports an unhealthy Garden without sending a request", func() {
+				Expect(resp.StatusCode).To(Equal(http.StatusServiceUnavailable))
+				body := parseHealthResponse(resp)
+				Expect(body.Garden.Healthy).To(BeFalse())
+				Expect(body.Garden.ResponseError).To(ContainSubstring("x509"))
+				Expect(body.Baggageclaim.Healthy).To(BeTrue())
+				Expect(garden.ReceivedRequests()).To(BeEmpty())
+			})
 		})
 
 		Context("having a very slow baggaclaim", func() {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"code.cloudfoundry.org/lager/v3"
+	"github.com/concourse/concourse/v8/mtls"
 )
 
 type componentHealth struct {
@@ -21,30 +22,37 @@ type healthResponse struct {
 }
 
 type healthChecker struct {
-	baggageclaimAddr string
-	gardenAddr       string
-	timeout          time.Duration
-	logger           lager.Logger
+	baggageclaimAddr   string
+	gardenAddr         string
+	timeout            time.Duration
+	logger             lager.Logger
+	gardenClient       *http.Client
+	baggageclaimClient *http.Client
 }
 
-func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, checkTimeout time.Duration) healthChecker {
+func NewHealthChecker(logger lager.Logger, baggageclaimAddr, gardenAddr string, gardenMTLS bool, checkTimeout time.Duration, certStore *mtls.CertStore) healthChecker {
+	secureClient := &http.Client{Transport: mtls.NewClientTransport(certStore, nil)}
+	gardenClient := http.DefaultClient
+	if gardenMTLS {
+		gardenClient = secureClient
+	}
 	return healthChecker{
-		logger:           logger,
-		baggageclaimAddr: baggageclaimAddr,
-		gardenAddr:       gardenAddr,
-		timeout:          checkTimeout,
+		logger:             logger,
+		baggageclaimAddr:   baggageclaimAddr,
+		gardenAddr:         gardenAddr,
+		timeout:            checkTimeout,
+		gardenClient:       gardenClient,
+		baggageclaimClient: secureClient,
 	}
 }
 
-func doRequest(ctx context.Context, url string) error {
-	req, err := http.NewRequest("GET", url, nil)
+func doRequest(ctx context.Context, client *http.Client, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 
-	req = req.WithContext(ctx)
-
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -66,11 +74,11 @@ func (h *healthChecker) CheckHealth(w http.ResponseWriter, req *http.Request) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
-		gardenErr = doRequest(ctx, h.gardenAddr+"/ping")
+		gardenErr = doRequest(ctx, h.gardenClient, h.gardenAddr+"/ping")
 	})
 
 	wg.Go(func() {
-		baggageclaimErr = doRequest(ctx, h.baggageclaimAddr+"/volumes")
+		baggageclaimErr = doRequest(ctx, h.baggageclaimClient, h.baggageclaimAddr+"/volumes")
 	})
 
 	wg.Wait()

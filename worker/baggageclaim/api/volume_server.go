@@ -658,7 +658,7 @@ func (vs *VolumeServer) GetP2pUrl(w http.ResponseWriter, req *http.Request) {
 			}
 			hLog.Debug("found-ip", lager.Data{"ip": ip.String()})
 
-			fmt.Fprintf(w, "http://%s:%d", ip.String(), vs.p2pStreamPort)
+			fmt.Fprintf(w, "https://%s", net.JoinHostPort(ip.String(), strconv.Itoa(int(vs.p2pStreamPort))))
 			return
 		}
 	}
@@ -765,7 +765,7 @@ func (vs *VolumeServer) validateStreamInURL(streamInURL string) error {
 		return err
 	}
 
-	if u.Scheme != "http" && u.Scheme != "https" {
+	if u.Scheme != "https" {
 		return ErrInvalidStreamInURL
 	}
 

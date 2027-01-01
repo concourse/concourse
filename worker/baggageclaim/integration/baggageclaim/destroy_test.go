@@ -14,15 +14,10 @@ var _ = Describe("Destroying", func() {
 	)
 
 	BeforeEach(func() {
-		runner = NewRunner(baggageClaimPath, "naive")
+		runner = NewRunner("naive")
 		runner.Start()
 
 		client = runner.Client()
-	})
-
-	AfterEach(func() {
-		runner.Stop()
-		runner.Cleanup()
 	})
 
 	It("destroys volume", func() {

@@ -8,16 +8,10 @@
 
 ## About
 
-*Baggageclaim* allows you to create and layer volumes on a remote server. This
-is particularly useful when used with [bind mounts][bind-mounts] or the RootFS
-when creating containers. It allows directories to be made which can be
-populated before having copy-on-write (CoW) layers layered on top. This allows
-multiple containers to read and write to the same underlying volume without
-colliding with each others work, since they'll write to different CoW layers.
-
-Baggageclaim runs as an HTTP server. There is no authentication, but is
-configured to only listen on localhost (by default). A Concourse worker forwards
-a connection to the Baggageclaim server over SSH to a Concourse web node,
-allowing the web node to send requests to Baggageclaim securely.
+The Concourse worker runs *Baggageclaim* as an embedded service and provides
+the certificates for mutual TLS (mTLS). Baggageclaim lets clients create and
+layer volumes on the worker for use as [bind mounts][bind-mounts] or container
+root filesystems. Multiple containers can share a base volume while keeping
+their changes in separate copy-on-write (CoW) layers.
 
 [bind-mounts]: http://man7.org/linux/man-pages/man8/mount.8.html#COMMAND-LINE_OPTIONS

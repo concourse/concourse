@@ -20,6 +20,7 @@ import (
 	"github.com/concourse/concourse/v8/atc/api/infoserver"
 	"github.com/concourse/concourse/v8/atc/api/jobserver"
 	"github.com/concourse/concourse/v8/atc/api/loglevelserver"
+	"github.com/concourse/concourse/v8/atc/api/mtlsserver"
 	"github.com/concourse/concourse/v8/atc/api/pipelineserver"
 	"github.com/concourse/concourse/v8/atc/api/resourceserver"
 	"github.com/concourse/concourse/v8/atc/api/resourceserver/versionserver"
@@ -91,6 +92,7 @@ func NewHandler(
 	dbWall db.Wall,
 	clock clock.Clock,
 	dbSigningKeyFactory db.SigningKeyFactory,
+	dbCertStore db.CertStore,
 ) (http.Handler, error) {
 
 	absCLIDownloadsDir, err := filepath.Abs(cliDownloadsDir)
@@ -127,6 +129,7 @@ func NewHandler(
 		oidcIssuer = externalURL
 	}
 	idTokenServer := idtokenserver.NewServer(logger, oidcIssuer, dbSigningKeyFactory)
+	mtlsServer := mtlsserver.NewServer(logger, dbCertStore)
 
 	handlers := map[string]http.Handler{
 		atc.GetConfig:  http.HandlerFunc(configServer.GetConfig),
@@ -214,6 +217,8 @@ func NewHandler(
 		atc.PruneWorker:     http.HandlerFunc(workerServer.PruneWorker),
 		atc.HeartbeatWorker: http.HandlerFunc(workerServer.HeartbeatWorker),
 		atc.DeleteWorker:    http.HandlerFunc(workerServer.DeleteWorker),
+
+		atc.GetMTLSCerts: http.HandlerFunc(mtlsServer.GetMTLSCerts),
 
 		atc.SetLogLevel: http.HandlerFunc(logLevelServer.SetMinLevel),
 		atc.GetLogLevel: http.HandlerFunc(logLevelServer.GetMinLevel),

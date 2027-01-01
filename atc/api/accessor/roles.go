@@ -81,6 +81,7 @@ var DefaultRoles = map[string]string{
 	atc.HeartbeatWorker:                MemberRole,
 	atc.ListWorkers:                    ViewerRole,
 	atc.DeleteWorker:                   MemberRole,
+	atc.GetMTLSCerts:                   OwnerRole,
 	atc.SetLogLevel:                    MemberRole,
 	atc.GetLogLevel:                    ViewerRole,
 	atc.DownloadCLI:                    ViewerRole,

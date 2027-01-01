@@ -85,6 +85,8 @@ const (
 	ListWorkers     = "ListWorkers"
 	DeleteWorker    = "DeleteWorker"
 
+	GetMTLSCerts = "GetMTLSCerts"
+
 	SetLogLevel = "SetLogLevel"
 	GetLogLevel = "GetLogLevel"
 
@@ -222,6 +224,8 @@ var Routes = rata.Routes([]rata.Route{
 	{Path: "/api/v1/workers/:worker_name/prune", Method: "PUT", Name: PruneWorker},
 	{Path: "/api/v1/workers/:worker_name/heartbeat", Method: "PUT", Name: HeartbeatWorker},
 	{Path: "/api/v1/workers/:worker_name", Method: "DELETE", Name: DeleteWorker},
+
+	{Path: "/api/v1/mtls", Method: "GET", Name: GetMTLSCerts},
 
 	{Path: "/api/v1/log-level", Method: "GET", Name: GetLogLevel},
 	{Path: "/api/v1/log-level", Method: "PUT", Name: SetLogLevel},

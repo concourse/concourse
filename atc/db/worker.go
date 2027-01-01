@@ -55,6 +55,7 @@ type Worker interface {
 	Version() *string
 	State() WorkerState
 	GardenAddr() *string
+	GardenMTLSSupported() bool
 	BaggageclaimURL() *string
 	CertsPath() *string
 	ResourceCerts() (*UsedWorkerResourceCerts, bool, error)
@@ -94,36 +95,38 @@ var _ Worker = (*worker)(nil)
 type worker struct {
 	conn DbConn
 
-	name              string
-	version           *string
-	state             WorkerState
-	gardenAddr        *string
-	baggageclaimURL   *string
-	httpProxyURL      string
-	httpsProxyURL     string
-	noProxy           string
-	activeContainers  int
-	activeVolumes     int
-	activeTasks       int
-	maxActiveTasks    int
-	p2pStreamingGroup string
-	resourceTypes     []atc.WorkerResourceType
-	platform          string
-	tags              []string
-	teamID            int
-	teamName          string
-	startTime         time.Time
-	expiresAt         time.Time
-	certsPath         *string
-	ephemeral         bool
+	name                string
+	version             *string
+	state               WorkerState
+	gardenAddr          *string
+	gardenMTLSSupported bool
+	baggageclaimURL     *string
+	httpProxyURL        string
+	httpsProxyURL       string
+	noProxy             string
+	activeContainers    int
+	activeVolumes       int
+	activeTasks         int
+	maxActiveTasks      int
+	p2pStreamingGroup   string
+	resourceTypes       []atc.WorkerResourceType
+	platform            string
+	tags                []string
+	teamID              int
+	teamName            string
+	startTime           time.Time
+	expiresAt           time.Time
+	certsPath           *string
+	ephemeral           bool
 }
 
-func (worker *worker) Name() string             { return worker.name }
-func (worker *worker) Version() *string         { return worker.version }
-func (worker *worker) State() WorkerState       { return worker.state }
-func (worker *worker) GardenAddr() *string      { return worker.gardenAddr }
-func (worker *worker) CertsPath() *string       { return worker.certsPath }
-func (worker *worker) BaggageclaimURL() *string { return worker.baggageclaimURL }
+func (worker *worker) Name() string              { return worker.name }
+func (worker *worker) Version() *string          { return worker.version }
+func (worker *worker) State() WorkerState        { return worker.state }
+func (worker *worker) GardenMTLSSupported() bool { return worker.gardenMTLSSupported }
+func (worker *worker) GardenAddr() *string       { return worker.gardenAddr }
+func (worker *worker) CertsPath() *string        { return worker.certsPath }
+func (worker *worker) BaggageclaimURL() *string  { return worker.baggageclaimURL }
 
 func (worker *worker) HTTPProxyURL() string                    { return worker.httpProxyURL }
 func (worker *worker) HTTPSProxyURL() string                   { return worker.httpsProxyURL }

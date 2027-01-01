@@ -136,7 +136,8 @@ func (rw *RejectArchivedWrappa) Wrap(handlers rata.Handlers) rata.Handlers {
 			atc.UnpauseAllComponents,
 			atc.PauseComponent,
 			atc.UnpauseComponent,
-			atc.GetHealth:
+			atc.GetHealth,
+			atc.GetMTLSCerts:
 
 		default:
 			panic("how do archived pipelines affect your endpoint?")

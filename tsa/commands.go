@@ -9,5 +9,6 @@ const (
 
 	ReportContainers      = "report-containers"
 	ReportVolumes         = "report-volumes"
+	GetMTLSCerts          = "get-mtls-certs"
 	ResourceActionMissing = "resource-type-missing"
 )
