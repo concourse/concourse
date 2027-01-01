@@ -45,7 +45,7 @@ import (
 	"github.com/concourse/concourse/v8/atc/gc"
 	"github.com/concourse/concourse/v8/atc/lidar"
 	"github.com/concourse/concourse/v8/atc/metric"
-	"github.com/concourse/concourse/v8/atc/mtlslifecycler"
+	"github.com/concourse/concourse/v8/atc/mtlsrunner"
 	"github.com/concourse/concourse/v8/atc/pauser"
 	"github.com/concourse/concourse/v8/atc/policy"
 	"github.com/concourse/concourse/v8/atc/scheduler"
@@ -820,6 +820,15 @@ func (cmd *RunCommand) constructMembers(
 	)
 
 	certStore := mtls.NewCertStore()
+	mtlsRunner := mtlsrunner.NewRunner(
+		logger.Session("mtls-lifecycler"),
+		clock.NewClock(),
+		db.NewCertStore(backendConn, lockFactory, logger.Session("db-cert-store")),
+		certStore,
+	)
+	if err := mtlsRunner.Refresh(); err != nil {
+		return nil, err
+	}
 
 	checkBuildsChan := make(chan db.Build, 2000)
 	apiMembers, err := cmd.constructAPIMembers(logger, reconfigurableSink, apiConn, workerConn, storage, lockFactory, secretManager, policyChecker, workerCache, checkBuildsChan, aud, certStore)
@@ -847,7 +856,10 @@ func (cmd *RunCommand) constructMembers(
 		db.RealGoroutineCounter{})
 	bus := backendConn.Bus()
 
-	members := apiMembers
+	members := append(apiMembers, grouper.Member{
+		Name:   "mtls-runner",
+		Runner: mtlsRunner,
+	})
 	components := append(backendComponents, gcComponents...)
 	for _, c := range components {
 		dbComponent, err := componentFactory.CreateOrUpdate(c.Component)
@@ -1162,14 +1174,6 @@ func (cmd *RunCommand) backendComponents(
 	dbPipelinePauser := db.NewPipelinePauser(dbConn, lockFactory)
 	dbSigningKeyFactory := db.NewSigningKeyFactory(dbConn)
 
-	dbCertStore := db.NewCertStore(dbConn, lockFactory, logger.Session("db-cert-store"))
-	client, server, caPool, err := dbCertStore.GetCerts()
-	if err != nil {
-		return nil, err
-	}
-
-	certStore.Set(client, server, caPool)
-
 	dbWorkerFactory := db.NewWorkerFactory(dbConn, workerCache)
 
 	alg := algorithm.New(db.NewVersionsDB(dbConn, algorithmLimitRows, schedulerCache))
@@ -1313,15 +1317,6 @@ func (cmd *RunCommand) backendComponents(
 				KeyRotationPeriod:   cmd.SigningKey.RotationPeriod,
 				KeyGracePeriod:      cmd.SigningKey.GracePeriod,
 			},
-		},
-		{
-			Name:     atc.ComponentMTLSLifecycler,
-			Interval: 12 * time.Hour,
-			Runnable: mtlslifecycler.NewLifecycler(
-				logger.Session("mtls-lifecycler"),
-				dbCertStore,
-				certStore,
-			),
 		},
 	}
 

@@ -3,13 +3,17 @@ package db_test
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/pem"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/concourse/concourse/v8/atc/db"
 	"github.com/concourse/concourse/v8/atc/db/encryption"
+	"github.com/concourse/concourse/v8/atc/db/lock"
 	"github.com/concourse/concourse/v8/atc/db/lock/lockfakes"
+	"github.com/concourse/concourse/v8/atc/metric"
 	"github.com/concourse/concourse/v8/mtls"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -112,6 +116,38 @@ var _ = Describe("Cert Store", func() {
 			Expect(storedExpirations()).To(HaveExactElements(ca.NotAfter, cas[1].NotAfter))
 		})
 
+		It("shares one replacement when two ATCs refresh concurrently inside the switch window", func() {
+			_, _, oldCA := insertCerts(1)
+			otherConn := postgresRunner.OpenConn()
+			defer otherConn.Close()
+			var lockConns [lock.FactoryCount]*sql.DB
+			for i := range lockConns {
+				lockConns[i] = postgresRunner.OpenSingleton()
+				defer lockConns[i].Close()
+			}
+			otherLocks := lock.NewLockFactory(lockConns, metric.LogLockAcquired, metric.LogLockReleased)
+			otherStore := db.NewCertStore(otherConn, otherLocks, logger)
+
+			var otherClient, otherServer tls.Certificate
+			var otherRoots *x509.CertPool
+			var otherErr error
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				otherClient, otherServer, otherRoots, otherErr = otherStore.GetCerts()
+			})
+			client, server, roots, err := certStore.GetCerts()
+			wg.Wait()
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(otherErr).NotTo(HaveOccurred())
+			Expect(client.Leaf.NotAfter).To(BeTemporally(">", oldCA.NotAfter))
+			Expect(server.Leaf.NotAfter).To(Equal(client.Leaf.NotAfter))
+			Expect(otherClient.Certificate).To(Equal(client.Certificate))
+			Expect(otherServer.Certificate).To(Equal(server.Certificate))
+			Expect(otherRoots.Equal(roots)).To(BeTrue())
+			Expect(storedExpirations()).To(HaveExactElements(oldCA.NotAfter, client.Leaf.NotAfter))
+		})
+
 		DescribeTable("selects both keys together and trusts both CAs", func(days int, switched bool) {
 			newClient, newServer, newCA := insertCerts(45)
 			oldClient, oldServer, oldCA := insertCerts(days)
@@ -154,6 +190,8 @@ var _ = Describe("Cert Store", func() {
 
 			client, server, pool, err := store.GetCerts()
 			Expect(err).To(MatchError(lockErr))
+			_, lockID := locks.AcquireArgsForCall(0)
+			Expect(lockID).To(Equal(lock.NewMTLSCertsLockID()))
 			Expect(client).To(BeZero())
 			Expect(server).To(BeZero())
 			Expect(pool).To(BeNil())

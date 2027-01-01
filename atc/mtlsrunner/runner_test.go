@@ -1,0 +1,126 @@
+package mtlsrunner_test
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"code.cloudfoundry.org/clock/fakeclock"
+	"code.cloudfoundry.org/lager/v3/lagertest"
+	"github.com/concourse/concourse/v8/atc/db/dbfakes"
+	"github.com/concourse/concourse/v8/atc/mtlsrunner"
+	"github.com/concourse/concourse/v8/mtls"
+	"github.com/tedsuo/ifrit"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func TestMTLSRunner(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "mTLS Runner Suite")
+}
+
+var _ = Describe("Runner", func() {
+	const interval = 12 * time.Hour
+
+	var (
+		dbCerts        *dbfakes.FakeCertStore
+		client, server tls.Certificate
+		roots          *x509.CertPool
+	)
+
+	BeforeEach(func() {
+		dbCerts = new(dbfakes.FakeCertStore)
+		var ca *x509.Certificate
+		var err error
+		client, server, ca, err = mtls.GenerateServerAndClientCerts(time.Now(), time.Now().Add(4*24*time.Hour))
+		Expect(err).NotTo(HaveOccurred())
+		roots = x509.NewCertPool()
+		roots.AddCert(ca)
+		dbCerts.GetCertsReturns(client, server, roots, nil)
+	})
+
+	AfterEach(func() {
+		Expect(dbCerts.RotateCertsCallCount()).To(BeZero())
+		Expect(dbCerts.DeleteExpiredCertsCallCount()).To(BeZero())
+	})
+
+	startATC := func() (*mtls.CertStore, *fakeclock.FakeClock) {
+		GinkgoHelper()
+		store := mtls.NewCertStore()
+		clock := fakeclock.NewFakeClock(time.Now())
+		runner := mtlsrunner.NewRunner(lagertest.NewTestLogger("mtls"), clock, dbCerts, store)
+		Expect(runner.Refresh()).To(Succeed())
+
+		process := ifrit.Background(runner)
+		DeferCleanup(func() {
+			process.Signal(os.Interrupt)
+			Eventually(process.Wait()).Should(Receive(BeNil()))
+			Expect(clock.WatcherCount()).To(BeZero())
+		})
+		Eventually(process.Ready()).Should(BeClosed())
+		return store, clock
+	}
+
+	expectCredentials := func(store *mtls.CertStore, client, server tls.Certificate, roots *x509.CertPool) {
+		GinkgoHelper()
+		Eventually(func(g Gomega) {
+			gotClient, gotServer, gotRoots := store.Get()
+			g.Expect(gotClient.Leaf).To(BeIdenticalTo(client.Leaf))
+			g.Expect(gotServer.Leaf).To(BeIdenticalTo(server.Leaf))
+			g.Expect(gotRoots).To(BeIdenticalTo(roots))
+		}).Should(Succeed())
+	}
+
+	It("returns the initial fetch error to the ATC", func() {
+		fetchErr := errors.New("failed to fetch certificates")
+		dbCerts.GetCertsReturns(tls.Certificate{}, tls.Certificate{}, nil, fetchErr)
+		runner := mtlsrunner.NewRunner(lagertest.NewTestLogger("mtls"), fakeclock.NewFakeClock(time.Now()), dbCerts, mtls.NewCertStore())
+		Expect(runner.Refresh()).To(MatchError(fetchErr))
+	})
+
+	It("refreshes the shared roots and then switches identities independently on each ATC", func() {
+		first, firstClock := startATC()
+		second, secondClock := startATC()
+		Expect(dbCerts.GetCertsCallCount()).To(Equal(2))
+
+		newClient, newServer, newCA, err := mtls.GenerateServerAndClientCerts(time.Now(), time.Now().Add(45*24*time.Hour))
+		Expect(err).NotTo(HaveOccurred())
+		overlap := roots.Clone()
+		overlap.AddCert(newCA)
+		dbCerts.GetCertsReturns(client, server, overlap, nil)
+
+		firstClock.Increment(interval)
+		expectCredentials(first, client, server, overlap)
+		expectCredentials(second, client, server, roots)
+
+		secondClock.Increment(interval)
+		expectCredentials(second, client, server, overlap)
+
+		dbCerts.GetCertsReturns(newClient, newServer, overlap, nil)
+		secondClock.Increment(interval)
+		expectCredentials(second, newClient, newServer, overlap)
+		expectCredentials(first, client, server, overlap)
+
+		firstClock.Increment(interval)
+		expectCredentials(first, newClient, newServer, overlap)
+		Expect(dbCerts.GetCertsCallCount()).To(Equal(6))
+	})
+
+	It("keeps the published credentials on failure and retries on the next tick", func() {
+		store, clock := startATC()
+		dbCerts.GetCertsReturns(tls.Certificate{}, tls.Certificate{}, nil, errors.New("unavailable"))
+		clock.Increment(interval)
+		Eventually(dbCerts.GetCertsCallCount).Should(Equal(2))
+		expectCredentials(store, client, server, roots)
+
+		newRoots := roots.Clone()
+		dbCerts.GetCertsReturns(client, server, newRoots, nil)
+		clock.Increment(interval)
+		expectCredentials(store, client, server, newRoots)
+	})
+})
