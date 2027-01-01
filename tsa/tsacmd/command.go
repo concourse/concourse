@@ -205,7 +205,7 @@ func (s *server) refreshMTLSCerts(ctx context.Context, ready chan<- struct{}) {
 		}
 		if err != nil {
 			s.logger.Error("failed-to-refresh-mtls-certs", err)
-			delay = 5 * time.Second
+			delay = 5 * time.Minute
 		} else if ready != nil {
 			close(ready)
 			ready = nil
