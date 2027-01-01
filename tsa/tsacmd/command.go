@@ -198,7 +198,7 @@ func (cmd *TSACommand) Runner(args []string) (ifrit.Runner, error) {
 
 func (s *server) refreshMTLSCerts(ctx context.Context, ready chan<- struct{}) {
 	for {
-		delay := 24 * time.Hour
+		delay := 12 * time.Hour
 		err := s.fetchMTLSCerts(ctx)
 		if ctx.Err() != nil {
 			return
