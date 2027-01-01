@@ -658,7 +658,7 @@ func (vs *VolumeServer) GetP2pUrl(w http.ResponseWriter, req *http.Request) {
 			}
 			hLog.Debug("found-ip", lager.Data{"ip": ip.String()})
 
-			fmt.Fprintf(w, "https://%s:%d", ip.String(), vs.p2pStreamPort)
+			fmt.Fprintf(w, "https://%s", net.JoinHostPort(ip.String(), strconv.Itoa(int(vs.p2pStreamPort))))
 			return
 		}
 	}

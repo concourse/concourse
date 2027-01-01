@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,11 +48,13 @@ var _ = Describe("Volume Server", func() {
 		tempDir   string
 
 		networkInterface string
+		interfaceFamily  int
 	)
 
 	BeforeEach(func() {
 		var err error
 		networkInterface = "lo"
+		interfaceFamily = 4
 
 		tempDir, err = os.MkdirTemp("", fmt.Sprintf("baggageclaim_volume_dir_%d", GinkgoParallelProcess()))
 		Expect(err).NotTo(HaveOccurred())
@@ -98,7 +102,7 @@ var _ = Describe("Volume Server", func() {
 		strategizer := volume.NewStrategizer()
 
 		re := regexp.MustCompile(networkInterface)
-		handler, err = api.NewHandler(logger, strategizer, repo, re, 4, 7766)
+		handler, err = api.NewHandler(logger, strategizer, repo, re, interfaceFamily, 7766)
 		Expect(err).NotTo(HaveOccurred())
 		client = startAPI(workers, handler)
 	})
@@ -1363,9 +1367,29 @@ var _ = Describe("Volume Server", func() {
 				}
 			})
 
-			It("returns a url successfully", func() {
+			It("returns an IPv4 URL by default", func() {
 				Expect(resp.StatusCode).To(Equal(200))
 				Expect(resp.Body.String()).To(Equal("https://127.0.0.1:7766"))
+			})
+
+			Context("when IPv6 is selected", func() {
+				BeforeEach(func() {
+					addrs, err := net.InterfaceAddrs()
+					Expect(err).NotTo(HaveOccurred())
+					if !slices.ContainsFunc(addrs, func(addr net.Addr) bool {
+						ip, ok := addr.(*net.IPNet)
+						return ok && ip.IP.Equal(net.IPv6loopback)
+					}) {
+						Skip("IPv6 loopback is unavailable")
+					}
+
+					interfaceFamily = 6
+				})
+
+				It("brackets the IPv6 address in the URL", func() {
+					Expect(resp.StatusCode).To(Equal(http.StatusOK))
+					Expect(resp.Body.String()).To(Equal("https://[::1]:7766"))
+				})
 			})
 		})
 
